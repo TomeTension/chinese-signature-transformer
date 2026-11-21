@@ -1,0 +1,157 @@
+"""Run offline recognition from an image or open the interactive desktop demo."""
+import argparse
+import json
+from pathlib import Path
+import tkinter as tk
+from tkinter import filedialog, messagebox
+
+from PIL import Image, ImageDraw, ImageOps, ImageTk
+
+from recognizer import CKPT, Predictor
+
+
+BG, INK, ACCENT, MUTED = '#edf2ef', '#173228', '#17664b', '#51665d'
+FONT = 'Microsoft YaHei UI'
+
+
+class DemoWindow:
+    def __init__(self, root, predictor):
+        self.root = root
+        self.predictor = predictor
+        self.input = None
+        self.last_point = None
+        self.preview = None
+        self.processed = None
+        root.title('中文手写签名识别')
+        root.configure(bg=BG)
+        root.resizable(False, False)
+        header = tk.Frame(root, bg=BG)
+        header.pack(fill='x', padx=26, pady=(22, 16))
+        tk.Label(header, text='中文手写签名识别', font=(FONT, 23, 'bold'), bg=BG, fg=INK).pack(anchor='w')
+        tk.Label(header, text='Transformer + CTC   ·   本地推理', font=(FONT, 10), bg=BG, fg=MUTED).pack(anchor='w')
+        content = tk.Frame(root, bg=BG)
+        content.pack(padx=26, fill='both')
+        input_card = tk.Frame(content, bg='white', padx=16, pady=14)
+        input_card.pack(side='left', fill='both')
+        tk.Label(input_card, text='签名图像', font=(FONT, 13, 'bold'), bg='white', fg=INK).pack(anchor='w')
+        tk.Label(input_card, text='上传照片，或在下方横向书写 2–4 个汉字', font=(FONT, 9), bg='white', fg=MUTED).pack(anchor='w')
+        self.canvas = tk.Canvas(input_card, width=440, height=228, bg='#fbfdfc', highlightthickness=1,
+                                highlightbackground='#cbd9d1', cursor='pencil')
+        self.canvas.pack(pady=12)
+        self.canvas.bind('<Button-1>', self.start_stroke)
+        self.canvas.bind('<B1-Motion>', self.extend_stroke)
+        row = tk.Frame(input_card, bg='white')
+        row.pack(fill='x')
+        self.button(row, '上传图片', self.upload).pack(side='left')
+        self.button(row, '清空', self.clear).pack(side='left', padx=8)
+        self.button(row, '开始识别', self.recognize, primary=True).pack(side='right')
+        output_card = tk.Frame(content, bg=INK, padx=18, pady=14, width=300)
+        output_card.pack(side='left', fill='both', padx=(14, 0))
+        output_card.pack_propagate(False)
+        tk.Label(output_card, text='识别文本', font=(FONT, 13, 'bold'), bg=INK, fg='white').pack(anchor='w')
+        self.result = tk.Label(output_card, text='等待输入', font=(FONT, 25, 'bold'), bg=INK, fg='#e1f7e9',
+                               wraplength=260, justify='left')
+        self.result.pack(anchor='w', pady=(12, 4))
+        self.timing = tk.Label(output_card, font=(FONT, 10), bg=INK, fg='#afcbbb')
+        self.timing.pack(anchor='w')
+        tk.Label(output_card, text='预处理图像', font=(FONT, 10), bg=INK, fg='#afcbbb').pack(anchor='w', pady=(24, 6))
+        self.tensor = tk.Label(output_card, bg='#254238', fg='#d2e8db', width=252, height=60, compound='center')
+        self.tensor.pack(anchor='w')
+        self.status = tk.Label(root, text='', font=(FONT, 10), bg=BG, fg=MUTED)
+        self.status.pack(anchor='w', padx=26, pady=(12, 18))
+        self.clear()
+
+    @staticmethod
+    def button(parent, text, command, primary=False):
+        return tk.Button(parent, text=text, command=command, font=(FONT, 10), relief='flat', cursor='hand2',
+                         bg=ACCENT if primary else BG, fg='white' if primary else INK, padx=12, pady=5)
+
+    def reset_result(self):
+        self.result.configure(text='等待输入')
+        self.timing.configure(text='')
+        self.tensor.configure(image=self.empty_tensor, text='40 × 176')
+
+    def clear(self):
+        self.input = None
+        self.strokes = Image.new('L', (440, 228), 255)
+        self.canvas.delete('all')
+        self.placeholder = self.canvas.create_text(220, 112, text='在这里书写签名', fill='#7f968a', font=(FONT, 12))
+        self.empty_tensor = ImageTk.PhotoImage(Image.new('RGB', (252, 60), '#254238'))
+        self.reset_result()
+        self.status.configure(text='图像在本机处理，输出为模型识别的汉字序列。')
+
+    def set_image(self, image):
+        self.clear()
+        self.input = ImageOps.exif_transpose(image).convert('RGBA')
+        preview = ImageOps.contain(self.input, (436, 224))
+        self.preview = ImageTk.PhotoImage(preview)
+        self.canvas.delete('all')
+        self.canvas.create_image(220, 114, image=self.preview)
+        self.status.configure(text='已载入图像，点击「开始识别」。')
+
+    def upload(self):
+        path = filedialog.askopenfilename(filetypes=[('图片', '*.png *.jpg *.jpeg *.bmp *.webp'), ('所有文件', '*')])
+        if path:
+            try:
+                with Image.open(path) as image:
+                    self.set_image(image)
+            except OSError as error:
+                messagebox.showerror('无法读取图片', str(error))
+
+    def start_stroke(self, event):
+        if self.input is not None:
+            self.clear()
+        self.canvas.delete(self.placeholder)
+        self.reset_result()
+        x, y = event.x, event.y
+        self.last_point = (x, y)
+        bounds = (x - 3, y - 3, x + 3, y + 3)
+        self.canvas.create_oval(bounds, fill=INK, outline='')
+        ImageDraw.Draw(self.strokes).ellipse(bounds, fill=0)
+
+    def extend_stroke(self, event):
+        point = (max(0, min(439, event.x)), max(0, min(227, event.y)))
+        self.canvas.create_line(*self.last_point, *point, width=6, fill=INK, capstyle='round')
+        draw = ImageDraw.Draw(self.strokes)
+        draw.line([self.last_point, point], fill=0, width=6)
+        x, y = point
+        draw.ellipse((x - 3, y - 3, x + 3, y + 3), fill=0)
+        self.last_point = point
+
+    def recognize(self):
+        image = self.strokes if self.input is None else self.input
+        try:
+            text, ink, duration = self.predictor.predict(image)
+        except (ValueError, OSError) as error:
+            self.status.configure(text=str(error))
+            return
+        self.result.configure(text=text or '未识别到汉字')
+        self.timing.configure(text=f'CPU 预处理与推理   {duration:.1f} ms')
+        preview = Image.fromarray(255 - ink).resize((252, 57), Image.Resampling.NEAREST)
+        self.processed = ImageTk.PhotoImage(preview)
+        self.tensor.configure(image=self.processed, text='')
+        self.status.configure(text=f'当前模型可识别 {len(self.predictor.alphabet)} 个汉字。')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('image', nargs='?', type=Path)
+    parser.add_argument('--checkpoint', default=CKPT, type=Path)
+    parser.add_argument('--gui', action='store_true', help='带图启动窗口')
+    args = parser.parse_args()
+    predictor = Predictor(args.checkpoint)
+    if args.image and not args.gui:
+        with Image.open(args.image) as image:
+            text, _, elapsed = predictor.predict(image)
+        print(json.dumps(dict(text=text, time_ms=round(elapsed, 2)), ensure_ascii=False))
+        return
+    root = tk.Tk()
+    window = DemoWindow(root, predictor)
+    if args.image:
+        with Image.open(args.image) as image:
+            window.set_image(image)
+    root.mainloop()
+
+
+if __name__ == '__main__':
+    main()

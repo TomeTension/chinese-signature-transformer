@@ -1,0 +1,49 @@
+# 中文手写签名识别
+
+输入一张横排手写中文签名图像，输出从左到右的汉字序列。模型以轻量卷积提取笔画特征，由 Transformer 编码器对跨列上下文建模，最后通过 CTC 解码输出可变长度的文本。离线演示使用仓库附带的权重。
+
+## 运行演示
+
+推荐使用 Python 3.11。桌面窗口支持上传图片或直接手写。签名范围以 `experiments/expanded_dataset.json` 的 `alphabet` 为准，模型面向 2–4 字的横排签名。
+
+```powershell
+python -m pip install -r requirements.txt
+python demo.py
+python demo.py "path/to/signature.jpg"
+```
+
+`--gui` 可带图启动窗口。`render_demo.py` 可将一次实际推理导出为 20 秒 MP4，`--expected` 用于在最后一帧显示人工标注以便对照。
+
+```powershell
+python render_demo.py "path/to/signature.jpg" demo.mp4 --expected "实际签名文字"
+```
+
+## 数据与复现
+
+使用 [CASIA-HWDB1.1](https://nlpr.ia.ac.cn/databases/handwriting/Download.html) 的离线手写汉字。按原始 GNT 文件的书写者划分。每个集合独立合成 2–4 字短串，记录字符中心列，并在合成中模拟字符高低、间距和旋转。数据仅按 CASIA 的[学术使用条件](https://nlpr.ia.ac.cn/databases/handwriting/Application_form.html)获取。
+
+以下命令依次复现原始数据规模与扩充规模。先完成原规模数据的生成，再将额外书写者加入训练目录。下载脚本按 ZIP 字节范围读取选中的 GNT 并检查 CRC。Windows 下训练使用 CUDA 时，按 [PyTorch 安装说明](https://pytorch.org/get-started/locally/)选择与本机驱动兼容的包。
+
+```powershell
+python fetch_casia.py
+python data.py
+python train.py --epochs 13
+python train.py --epochs 13 --variant local
+
+python fetch_casia.py --extra-train-writers 24
+python data.py --out data/expanded --train 64000
+python train.py --data data/expanded --out runs/expanded-transformer --epochs 20
+python train.py --data data/expanded --out runs/expanded-local --epochs 20 --variant local
+```
+
+两个模型共享卷积骨干、位置编码、训练目标和评估数据。`local` 使用逐位置的残差 MLP 替换自注意力编码器，保持参数量接近。检查点依据验证集 CER 选取，同分时取整串准确率更高者。`experiments/` 提供实际运行的划分、训练历史与评估摘要。
+
+附带权重来自扩充版 Transformer 的第 20 轮。它在 3,000 条测试短串上的字符错误率为 **19.81%**，整串准确率为 **58.70%**。测试字符来自 8 位独立书写者，长度为 2–4 字。
+
+## 参考
+
+- C.-L. Liu et al. [CASIA Online and Offline Chinese Handwriting Databases](https://nlpr.ia.ac.cn/databases/download/ICDAR2011-CASIA%20databases.pdf), ICDAR 2011.
+- A. Vaswani et al. [Attention Is All You Need](https://arxiv.org/abs/1706.03762), NeurIPS 2017.
+- A. Graves et al. [Connectionist Temporal Classification](https://www.cs.toronto.edu/~graves/icml_2006.pdf), ICML 2006.
+
+项目的 GNT 读取、数据合成、模型组合、训练流程、评估与交互界面为课程实现，网络算子与 CTC 损失采用 PyTorch。合成短串测试集用于衡量跨书写者的代理任务表现，任意实拍签名的识别准确率仍需使用独立的实拍签名集评估。

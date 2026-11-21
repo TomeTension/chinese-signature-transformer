@@ -1,0 +1,11 @@
+__pycache__/
+.venv/
+data/
+runs/
+*.part
+*.mp4
+*.jpg
+*.jpeg
+*.png
+*.pdf
+*.docx
