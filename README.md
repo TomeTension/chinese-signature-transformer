@@ -1,6 +1,6 @@
 # 中文手写签名识别
 
-输入一张横排手写中文签名图像，输出从左到右的汉字序列。CNN + Transformer 对卷积生成的列特征建模，ViT 对二维图像块做全局自注意力。两个模型均通过 CTC 输出可变长度的文本。仓库附带两套离线推理权重。
+输入一张横排手写中文签名图像，输出从左到右的汉字序列。CNN + Transformer 对卷积生成的列特征建模，ViT 对二维图像块做全局自注意力。两个模型系列均通过 CTC 输出可变长度的文本。仓库附带四套离线推理权重。
 
 ## 运行演示
 
@@ -11,12 +11,13 @@ python -m pip install -r requirements.txt
 python demo.py
 python demo.py "path/to/signature.jpg"
 python demo.py "path/to/signature.jpg" --model vit
+python demo.py "path/to/signature.jpg" --model vit-dense --decoder beam
 ```
 
-`--gui` 可带图启动窗口。`render_demo.py` 可将实际推理导出为 20 秒 MP4。`--compare vit` 在结果帧显示 ViT 的真实输出，`--expected` 仅用于显示人工标注。
+`--gui` 可带图启动窗口。界面可选择前缀束搜索或逐帧贪心解码。`render_demo.py` 可将实际推理导出为 20 秒 MP4。`--compare vit-dense` 在结果帧显示重叠图像块 ViT 的真实输出，`--expected` 仅用于显示人工标注。
 
 ```powershell
-python render_demo.py "path/to/signature.jpg" demo.mp4 --compare vit --expected "实际签名文字"
+python render_demo.py "path/to/signature.jpg" demo.mp4 --compare vit-dense --expected "实际签名文字"
 ```
 
 ## 数据与复现
@@ -40,13 +41,29 @@ python train.py --data data/expanded --out runs/expanded-vit --epochs 20 --varia
 
 `local` 用逐位置的残差 MLP 替换 CNN + Transformer 的自注意力编码器。`vit` 将输入切分为 110 个互不重叠的 8×8 图像块，以三层自注意力编码，再沿竖向汇聚为 22 个 CTC 时间步。扩充实验使用相同的数据和训练轮数。检查点依据验证集 CER 选取，同分时取整串准确率更高者。`experiments/` 提供实际运行的划分、训练历史与评估摘要。
 
-测试集由 8 位独立书写者的字形组成，共 3,000 条 2–4 字短串。两套附带权重均选自扩充实验的第 20 轮。
+测试集由 8 位独立书写者的字形组成，共 3,000 条 2–4 字短串。下表为初版贪心解码结果。
 
 | 模型 | 字符错误率（CER） | 整串准确率 |
 | --- | ---: | ---: |
 | CNN + Transformer | 19.81% | 58.70% |
 | ViT | 32.93% | 39.40% |
 | CNN–MLP | 37.58% | 30.37% |
+
+## 错例改进实验
+
+`vit-dense` 保留 8×8 图像块，以横向步幅 4 生成 44 个 CTC 时间步。`transformer-robust` 用验证集挖掘容易混淆的汉字，提高训练中紧字距、重复字和易混字的比例。训练规模和验证、测试数据保持一致。
+
+```powershell
+python prepare_robust.py
+python train.py --data data/robust --out runs/transformer-robust --epochs 20 --variant transformer-robust
+python train.py --data data/expanded --out runs/vit-dense --epochs 20 --variant vit-dense
+python evaluate_dual.py runs/expanded-transformer/best.pt --out runs/upgrade-eval/cnn.json
+python evaluate_dual.py runs/transformer-robust/best.pt --out runs/upgrade-eval/robust.json
+python evaluate_dual.py runs/expanded-vit/best.pt --out runs/upgrade-eval/vit.json
+python evaluate_dual.py runs/vit-dense/best.pt --out runs/upgrade-eval/dense.json
+```
+
+束搜索宽度为 8，无需姓名词典。CNN + Transformer 的 CER 从 19.81% 降为 19.20%，成为默认组合。相同束搜索条件下，横向步幅 4 的 ViT 达到 24.07%，原 ViT 为 31.83%。困难样本版紧字距 CER 为 25.29%，整体 CER 为 20.08%。`experiments/improvements.json` 提供各组准确率与分组指标。
 
 ## 参考
 

@@ -8,11 +8,15 @@ from PIL import Image, ImageOps
 import torch
 from torch import nn
 
+from ctc import beam_decode
+
 ROOT = Path(__file__).resolve().parent
 HEIGHT, WIDTH, STRIDE = 40, 176, 4
 CKPT = ROOT / 'weights' / 'signature.pt'
-CHECKPOINTS = {'transformer': CKPT, 'vit': ROOT / 'weights' / 'vit.pt'}
-MODEL_LABELS = {'transformer': 'CNN + Transformer + CTC', 'local': 'CNN–MLP + CTC', 'vit': 'ViT + CTC'}
+CHECKPOINTS = {'transformer': CKPT, 'transformer-robust': ROOT / 'weights' / 'transformer-robust.pt',
+               'vit': ROOT / 'weights' / 'vit.pt', 'vit-dense': ROOT / 'weights' / 'vit-dense.pt'}
+MODEL_LABELS = {'transformer': 'CNN + Transformer + CTC', 'local': 'CNN–MLP + CTC', 'vit': 'ViT + CTC',
+                'vit-dense': 'ViT（步幅 4） + CTC', 'transformer-robust': 'CNN + Transformer（困难样本） + CTC'}
 
 
 def fit_ink(ink):
@@ -96,14 +100,15 @@ class ResidualMLP(nn.Module):
 
 class VisionTransformer(nn.Module):
     patch_size = 8
-    time_stride = patch_size
 
-    def __init__(self, classes):
+    def __init__(self, classes, time_stride=8):
         super().__init__()
+        self.time_stride = time_stride
         self.rows = HEIGHT // self.patch_size
-        self.columns = WIDTH // self.patch_size
-        # A convolution with kernel size equal to stride projects each independent patch.
-        self.patch_projection = nn.Conv2d(1, 96, self.patch_size, stride=self.patch_size)
+        self.columns = WIDTH // time_stride
+        padding = (self.patch_size - time_stride) // 2
+        self.patch_projection = nn.Conv2d(1, 96, self.patch_size, stride=(self.patch_size, time_stride),
+                                          padding=(0, padding))
         self.position = nn.Parameter(torch.empty(1, self.rows * self.columns, 96))
         nn.init.trunc_normal_(self.position, std=.02)
         layer = nn.TransformerEncoderLayer(96, 4, 192, .1, activation='gelu',
@@ -122,6 +127,10 @@ class VisionTransformer(nn.Module):
 def build_model(classes, variant):
     if variant == 'vit':
         return VisionTransformer(classes)
+    if variant == 'vit-dense':
+        return VisionTransformer(classes, time_stride=STRIDE)
+    if variant == 'transformer-robust':
+        return SignatureNet(classes)
     return SignatureNet(classes, variant)
 
 
@@ -142,11 +151,12 @@ def edit_distance(source, target):
 
 
 class Predictor:
-    def __init__(self, checkpoint=CKPT):
+    def __init__(self, checkpoint=CKPT, decoder='greedy'):
         torch.set_num_threads(2)
         state = torch.load(checkpoint, map_location='cpu', weights_only=True)
         self.alphabet = state['alphabet']
         self.variant = state['variant']
+        self.decoder = decoder
         self.model = build_model(len(self.alphabet), self.variant)
         self.model.load_state_dict(state['model'])
         self.model.eval()
@@ -157,5 +167,8 @@ class Predictor:
         ink = preprocess(image)
         tensor = torch.from_numpy(ink).float()[None, None] / 255
         logits = self.model(tensor)[0]
-        path = logits.argmax(dim=-1).tolist()
-        return decode(path, self.alphabet), ink, (perf_counter() - start) * 1000
+        if self.decoder == 'beam':
+            text = beam_decode(logits, self.alphabet)
+        else:
+            text = decode(logits.argmax(dim=-1).tolist(), self.alphabet)
+        return text, ink, (perf_counter() - start) * 1000

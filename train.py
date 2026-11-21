@@ -125,7 +125,8 @@ def train(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--variant', choices=['transformer', 'local', 'vit'], default='transformer')
+    parser.add_argument('--variant', choices=['transformer', 'local', 'vit', 'vit-dense', 'transformer-robust'],
+                        default='transformer')
     parser.add_argument('--data', type=Path, default=Path('data/prepared'))
     parser.add_argument('--out', type=Path)
     parser.add_argument('--epochs', type=int, default=16)

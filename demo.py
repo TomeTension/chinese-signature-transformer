@@ -12,6 +12,7 @@ from recognizer import CHECKPOINTS, MODEL_LABELS, Predictor
 
 BG, INK, ACCENT, MUTED = '#edf2ef', '#173228', '#17664b', '#51665d'
 FONT = 'Microsoft YaHei UI'
+DECODER_LABELS = {'greedy': 'CTC 逐帧贪心', 'beam': 'CTC 前缀束搜索'}
 
 
 class DemoWindow:
@@ -33,12 +34,16 @@ class DemoWindow:
         tk.Label(header, text='本地推理', font=(FONT, 10), bg=BG, fg=MUTED).grid(row=1, column=0, sticky='w')
         if checkpoints:
             self.model_paths = {MODEL_LABELS[key]: path for key, path in checkpoints.items()}
-            self.model_menu = ttk.Combobox(header, values=list(self.model_paths), width=26, state='readonly')
+            self.model_menu = ttk.Combobox(header, values=list(self.model_paths), width=34, state='readonly')
             self.model_menu.set(model_label)
             self.model_menu.bind('<<ComboboxSelected>>', self.switch_model)
-            self.model_menu.grid(row=0, column=1, rowspan=2, sticky='e')
+            self.model_menu.grid(row=0, column=1, sticky='e', pady=(0, 4))
         else:
-            tk.Label(header, text=model_label, font=(FONT, 11), bg=BG, fg=MUTED).grid(row=0, column=1, rowspan=2)
+            tk.Label(header, text=model_label, font=(FONT, 11), bg=BG, fg=MUTED).grid(row=0, column=1, sticky='e')
+        self.decoder_menu = ttk.Combobox(header, values=list(DECODER_LABELS.values()), width=20, state='readonly')
+        self.decoder_menu.set(DECODER_LABELS[predictor.decoder])
+        self.decoder_menu.bind('<<ComboboxSelected>>', self.switch_decoder)
+        self.decoder_menu.grid(row=1, column=1, sticky='e')
         content = tk.Frame(root, bg=BG)
         content.pack(padx=26, fill='both')
         input_card = tk.Frame(content, bg='white', padx=16, pady=14)
@@ -86,11 +91,17 @@ class DemoWindow:
         if label == MODEL_LABELS[self.predictor.variant]:
             return
         try:
-            self.predictor = Predictor(self.model_paths[label])
+            self.predictor = Predictor(self.model_paths[label], self.predictor.decoder)
         except (OSError, RuntimeError) as error:
             self.model_menu.set(MODEL_LABELS[self.predictor.variant])
             messagebox.showerror('无法载入模型', str(error))
             return
+        self.reset_result()
+        self.status.configure(text=f'已切换到 {label}，点击「开始识别」。')
+
+    def switch_decoder(self, _event=None):
+        label = self.decoder_menu.get()
+        self.predictor.decoder = next(key for key, value in DECODER_LABELS.items() if value == label)
         self.reset_result()
         self.status.configure(text=f'已切换到 {label}，点击「开始识别」。')
 
@@ -162,9 +173,10 @@ def main():
     model = parser.add_mutually_exclusive_group()
     model.add_argument('--model', choices=CHECKPOINTS, default='transformer')
     model.add_argument('--checkpoint', type=Path)
+    parser.add_argument('--decoder', choices=('greedy', 'beam'), default='beam')
     parser.add_argument('--gui', action='store_true', help='带图启动窗口')
     args = parser.parse_args()
-    predictor = Predictor(args.checkpoint or CHECKPOINTS[args.model])
+    predictor = Predictor(args.checkpoint or CHECKPOINTS[args.model], args.decoder)
     if args.image and not args.gui:
         with Image.open(args.image) as image:
             text, _, elapsed = predictor.predict(image)

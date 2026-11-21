@@ -16,7 +16,7 @@ BG, DARK, GREEN, MUTED = '#eef3ef', '#172f27', '#17664b', '#51685d'
 RESOLUTION = (1280, 720)
 
 
-def render(source, processed, outputs, expected, stage, font_path):
+def render(source, processed, outputs, expected, stage, font_path, decoder):
     frame = Image.new('RGB', RESOLUTION, BG)
     draw = ImageDraw.Draw(frame)
 
@@ -69,23 +69,24 @@ def render(source, processed, outputs, expected, stage, font_path):
     else:
         label(558, 486, '预处理：去背景阴影、裁切、等比缩放' if stage == 2 else '读取原始 JPEG 签名照片', 25, MUTED)
 
-    label(56, 668, '模型以裁切后的整张签名图像为输入，按从左到右的顺序输出汉字。', 19, MUTED)
+    method = 'CTC 前缀束搜索' if decoder == 'beam' else 'CTC 逐帧贪心'
+    label(56, 668, f'{method}按从左到右的顺序输出汉字。', 19, MUTED)
     return frame
 
 
-def make_video(image, checkpoint, target, expected, font, poster, comparison=None):
-    predictor = Predictor(checkpoint)
+def make_video(image, checkpoint, target, expected, font, poster, comparison=None, decoder='greedy'):
+    predictor = Predictor(checkpoint, decoder)
     with Image.open(image) as opened:
         source = ImageOps.exif_transpose(opened).convert('RGB')
         prediction, tensor, elapsed = predictor.predict(source)
     outcomes = [(predictor.variant, prediction, elapsed)]
     result = dict(prediction=prediction, expected=expected, time_ms=round(elapsed, 2), duration_s=20)
     if comparison:
-        other = Predictor(comparison)
+        other = Predictor(comparison, decoder)
         other_text, _, other_time = other.predict(source)
         outcomes.append((other.variant, other_text, other_time))
         result['comparison'] = dict(model=other.variant, prediction=other_text, time_ms=round(other_time, 2))
-    frames = [render(source, tensor, outcomes, expected, stage, font) for stage in (1, 2, 3)]
+    frames = [render(source, tensor, outcomes, expected, stage, font, decoder) for stage in (1, 2, 3)]
     target.parent.mkdir(parents=True, exist_ok=True)
     # Use an ASCII filename in the encoder, then move the result to its final name.
     with TemporaryDirectory(dir=target.parent) as temp:
@@ -115,8 +116,9 @@ if __name__ == '__main__':
     model.add_argument('--model', choices=CHECKPOINTS, default='transformer')
     model.add_argument('--checkpoint', type=Path)
     parser.add_argument('--compare', choices=CHECKPOINTS, help='同一张图再运行一个模型并并排显示结果')
+    parser.add_argument('--decoder', choices=('greedy', 'beam'), default='beam')
     parser.add_argument('--font', type=Path, default=Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts/msyh.ttc')
     parser.add_argument('--poster', type=Path)
     args = parser.parse_args()
     make_video(args.image, args.checkpoint or CHECKPOINTS[args.model], args.output, args.expected, args.font,
-               args.poster, CHECKPOINTS[args.compare] if args.compare else None)
+               args.poster, CHECKPOINTS[args.compare] if args.compare else None, args.decoder)

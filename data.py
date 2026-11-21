@@ -90,16 +90,19 @@ def compose(glyphs, rng, tight):
     return fit_ink(source), np.clip(columns, 0, WIDTH // STRIDE - 1)
 
 
-def pack(bank, alphabet, count, seed, path):
+def pack(bank, alphabet, count, seed, path, hard_chars=''):
     rng = np.random.default_rng(seed)
     images = np.empty((count, HEIGHT, WIDTH), dtype='uint8')
     labels = np.zeros((count, 4), dtype='int16')
     columns = np.zeros_like(labels)
     lengths = rng.choice(np.array([2, 3, 4], dtype='int16'), size=count, p=[.40, .46, .14])
-    tight = rng.random(count) < .35
+    tight = rng.random(count) < (.55 if hard_chars else .35)
+    hard_ids = [alphabet.index(char) for char in hard_chars]
     for i, length in enumerate(lengths):
         ids = rng.integers(0, len(alphabet), size=length)
-        if rng.random() < .055 and length >= 3:
+        if hard_ids and rng.random() < .20:
+            ids[rng.integers(length)] = rng.choice(hard_ids)
+        if rng.random() < (.16 if hard_chars else .055) and length >= 3:
             ids[-1] = ids[-2]
         glyphs = [bank[alphabet[index]][rng.integers(len(bank[alphabet[index]]))] for index in ids]
         images[i], columns[i, :length] = compose(glyphs, rng, tight[i])
