@@ -3,11 +3,11 @@ import argparse
 import json
 from pathlib import Path
 import tkinter as tk
-from tkinter import filedialog, messagebox
+from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
-from recognizer import CKPT, Predictor
+from recognizer import CHECKPOINTS, MODEL_LABELS, Predictor
 
 
 BG, INK, ACCENT, MUTED = '#edf2ef', '#173228', '#17664b', '#51665d'
@@ -15,7 +15,7 @@ FONT = 'Microsoft YaHei UI'
 
 
 class DemoWindow:
-    def __init__(self, root, predictor):
+    def __init__(self, root, predictor, checkpoints=None):
         self.root = root
         self.predictor = predictor
         self.input = None
@@ -27,8 +27,18 @@ class DemoWindow:
         root.resizable(False, False)
         header = tk.Frame(root, bg=BG)
         header.pack(fill='x', padx=26, pady=(22, 16))
-        tk.Label(header, text='中文手写签名识别', font=(FONT, 23, 'bold'), bg=BG, fg=INK).pack(anchor='w')
-        tk.Label(header, text='Transformer + CTC   ·   本地推理', font=(FONT, 10), bg=BG, fg=MUTED).pack(anchor='w')
+        header.columnconfigure(0, weight=1)
+        tk.Label(header, text='中文手写签名识别', font=(FONT, 23, 'bold'), bg=BG, fg=INK).grid(row=0, column=0, sticky='w')
+        model_label = MODEL_LABELS[predictor.variant]
+        tk.Label(header, text='本地推理', font=(FONT, 10), bg=BG, fg=MUTED).grid(row=1, column=0, sticky='w')
+        if checkpoints:
+            self.model_paths = {MODEL_LABELS[key]: path for key, path in checkpoints.items()}
+            self.model_menu = ttk.Combobox(header, values=list(self.model_paths), width=26, state='readonly')
+            self.model_menu.set(model_label)
+            self.model_menu.bind('<<ComboboxSelected>>', self.switch_model)
+            self.model_menu.grid(row=0, column=1, rowspan=2, sticky='e')
+        else:
+            tk.Label(header, text=model_label, font=(FONT, 11), bg=BG, fg=MUTED).grid(row=0, column=1, rowspan=2)
         content = tk.Frame(root, bg=BG)
         content.pack(padx=26, fill='both')
         input_card = tk.Frame(content, bg='white', padx=16, pady=14)
@@ -70,6 +80,19 @@ class DemoWindow:
         self.result.configure(text='等待输入')
         self.timing.configure(text='')
         self.tensor.configure(image=self.empty_tensor, text='40 × 176')
+
+    def switch_model(self, _event=None):
+        label = self.model_menu.get()
+        if label == MODEL_LABELS[self.predictor.variant]:
+            return
+        try:
+            self.predictor = Predictor(self.model_paths[label])
+        except (OSError, RuntimeError) as error:
+            self.model_menu.set(MODEL_LABELS[self.predictor.variant])
+            messagebox.showerror('无法载入模型', str(error))
+            return
+        self.reset_result()
+        self.status.configure(text=f'已切换到 {label}，点击「开始识别」。')
 
     def clear(self):
         self.input = None
@@ -136,17 +159,20 @@ class DemoWindow:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', nargs='?', type=Path)
-    parser.add_argument('--checkpoint', default=CKPT, type=Path)
+    model = parser.add_mutually_exclusive_group()
+    model.add_argument('--model', choices=CHECKPOINTS, default='transformer')
+    model.add_argument('--checkpoint', type=Path)
     parser.add_argument('--gui', action='store_true', help='带图启动窗口')
     args = parser.parse_args()
-    predictor = Predictor(args.checkpoint)
+    predictor = Predictor(args.checkpoint or CHECKPOINTS[args.model])
     if args.image and not args.gui:
         with Image.open(args.image) as image:
             text, _, elapsed = predictor.predict(image)
         print(json.dumps(dict(text=text, time_ms=round(elapsed, 2)), ensure_ascii=False))
         return
     root = tk.Tk()
-    window = DemoWindow(root, predictor)
+    checkpoints = {key: path for key, path in CHECKPOINTS.items() if path.is_file()} if args.checkpoint is None else None
+    window = DemoWindow(root, predictor, checkpoints)
     if args.image:
         with Image.open(args.image) as image:
             window.set_image(image)

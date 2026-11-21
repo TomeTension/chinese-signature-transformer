@@ -1,4 +1,4 @@
-"""CNN tokenization, Transformer encoding and CTC decoding for short signatures."""
+"""Transformer and ViT encoders with CTC decoding for short signatures."""
 from pathlib import Path
 from time import perf_counter
 
@@ -11,6 +11,8 @@ from torch import nn
 ROOT = Path(__file__).resolve().parent
 HEIGHT, WIDTH, STRIDE = 40, 176, 4
 CKPT = ROOT / 'weights' / 'signature.pt'
+CHECKPOINTS = {'transformer': CKPT, 'vit': ROOT / 'weights' / 'vit.pt'}
+MODEL_LABELS = {'transformer': 'CNN + Transformer + CTC', 'local': 'CNN–MLP + CTC', 'vit': 'ViT + CTC'}
 
 
 def fit_ink(ink):
@@ -56,6 +58,8 @@ def preprocess(image):
 
 
 class SignatureNet(nn.Module):
+    time_stride = STRIDE
+
     def __init__(self, classes, variant='transformer'):
         super().__init__()
         channels = (1, 24, 48, 64)
@@ -90,6 +94,37 @@ class ResidualMLP(nn.Module):
         return tokens + self.block(tokens)
 
 
+class VisionTransformer(nn.Module):
+    patch_size = 8
+    time_stride = patch_size
+
+    def __init__(self, classes):
+        super().__init__()
+        self.rows = HEIGHT // self.patch_size
+        self.columns = WIDTH // self.patch_size
+        # A convolution with kernel size equal to stride projects each independent patch.
+        self.patch_projection = nn.Conv2d(1, 96, self.patch_size, stride=self.patch_size)
+        self.position = nn.Parameter(torch.empty(1, self.rows * self.columns, 96))
+        nn.init.trunc_normal_(self.position, std=.02)
+        layer = nn.TransformerEncoderLayer(96, 4, 192, .1, activation='gelu',
+                                           batch_first=True, norm_first=True)
+        self.encoder = nn.TransformerEncoder(layer, 3, enable_nested_tensor=False)
+        self.output = nn.Sequential(nn.LayerNorm(96), nn.Linear(96, classes + 1))
+
+    def forward(self, image):
+        patches = self.patch_projection(image).flatten(2).transpose(1, 2)
+        encoded = self.encoder(patches + self.position)
+        # Collapse the vertical patch axis and preserve horizontal order for CTC.
+        columns = encoded.reshape(image.shape[0], self.rows, self.columns, -1).mean(dim=1)
+        return self.output(columns)
+
+
+def build_model(classes, variant):
+    if variant == 'vit':
+        return VisionTransformer(classes)
+    return SignatureNet(classes, variant)
+
+
 def decode(path, alphabet):
     # Merge neighboring repeats before removing blank, so A, blank, A stays AA.
     return ''.join(alphabet[value - 1] for index, value in enumerate(path)
@@ -112,7 +147,7 @@ class Predictor:
         state = torch.load(checkpoint, map_location='cpu', weights_only=True)
         self.alphabet = state['alphabet']
         self.variant = state['variant']
-        self.model = SignatureNet(len(self.alphabet), self.variant)
+        self.model = build_model(len(self.alphabet), self.variant)
         self.model.load_state_dict(state['model'])
         self.model.eval()
 

@@ -1,4 +1,4 @@
-"""Train and evaluate the Transformer and a parameter-matched CNN-MLP baseline."""
+"""Train and evaluate CNN-Transformer, CNN-MLP and ViT encoders with CTC."""
 import argparse
 import json
 from pathlib import Path
@@ -10,7 +10,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from recognizer import decode, edit_distance, SignatureNet
+from recognizer import STRIDE, build_model, decode, edit_distance
 
 
 def read_split(root, split):
@@ -57,7 +57,7 @@ def train(args):
     train_data = {name: value.to(device) for name, value in read_split(args.data, 'train').items()
                   if name != 'tight'}
     val = read_split(args.data, 'val')
-    model = SignatureNet(len(alphabet), args.variant).to(device)
+    model = build_model(len(alphabet), args.variant).to(device)
     if gpu:
         model.to(memory_format=torch.channels_last)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=.01, fused=gpu)
@@ -82,7 +82,7 @@ def train(args):
         for rows in index.split(args.batch):
             sequence = train_data['labels'][rows].long()
             lengths = train_data['lengths'][rows].long()
-            columns = train_data['columns'][rows].long()
+            columns = train_data['columns'][rows].long() * STRIDE // model.time_stride
             image = train_data['images'][rows, None].float() / 255
             if gpu:
                 image = image.contiguous(memory_format=torch.channels_last)
@@ -125,7 +125,7 @@ def train(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--variant', choices=['transformer', 'local'], default='transformer')
+    parser.add_argument('--variant', choices=['transformer', 'local', 'vit'], default='transformer')
     parser.add_argument('--data', type=Path, default=Path('data/prepared'))
     parser.add_argument('--out', type=Path)
     parser.add_argument('--epochs', type=int, default=16)

@@ -9,14 +9,14 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from recognizer import CKPT, Predictor
+from recognizer import CHECKPOINTS, MODEL_LABELS, Predictor
 
 
 BG, DARK, GREEN, MUTED = '#eef3ef', '#172f27', '#17664b', '#51685d'
 RESOLUTION = (1280, 720)
 
 
-def render(source, processed, prediction, elapsed, expected, stage, font_path):
+def render(source, processed, outputs, expected, stage, font_path):
     frame = Image.new('RGB', RESOLUTION, BG)
     draw = ImageDraw.Draw(frame)
 
@@ -25,7 +25,8 @@ def render(source, processed, prediction, elapsed, expected, stage, font_path):
 
     draw.rectangle((0, 0, 1279, 151), fill=DARK)
     label(56, 33, '中文手写签名识别', 50, 'white')
-    label(58, 101, '深度学习实践  /  Transformer + CTC', 24, '#c5ddce')
+    models = '  /  '.join(MODEL_LABELS[variant] for variant, _, _ in outputs)
+    label(58, 101, f'深度学习实践  /  {models}', 24, '#c5ddce')
 
     stages = ('读取本人手写签名', '裁切与笔迹归一化', '模型推理输出')
     for i, item in enumerate(stages, 1):
@@ -47,7 +48,17 @@ def render(source, processed, prediction, elapsed, expected, stage, font_path):
     else:
         label(585, 352, '已读取图像', 27, MUTED)
 
-    if stage >= 3:
+    if stage >= 3 and len(outputs) == 2:
+        for x, (variant, prediction, elapsed) in zip((558, 818), outputs):
+            name = MODEL_LABELS[variant].removesuffix(' + CTC')
+            label(x, 470, name, 20, GREEN)
+            label(x, 510, prediction or '空串', 36)
+            label(x, 583, f'CPU   {elapsed:.1f} ms', 18, MUTED)
+        if expected:
+            label(1070, 470, '人工标注', 20, MUTED)
+            label(1070, 510, expected, 36)
+    elif stage >= 3:
+        _, prediction, elapsed = outputs[0]
         label(558, 465, '识别结果', 23, GREEN)
         label(558, 501, prediction or '未识别到汉字', 55)
         label(558, 584, f'CPU 预处理与推理   {elapsed:.1f} ms', 20, MUTED)
@@ -62,12 +73,19 @@ def render(source, processed, prediction, elapsed, expected, stage, font_path):
     return frame
 
 
-def make_video(image, checkpoint, target, expected, font, poster):
+def make_video(image, checkpoint, target, expected, font, poster, comparison=None):
     predictor = Predictor(checkpoint)
     with Image.open(image) as opened:
         source = ImageOps.exif_transpose(opened).convert('RGB')
         prediction, tensor, elapsed = predictor.predict(source)
-    frames = [render(source, tensor, prediction, elapsed, expected, stage, font) for stage in (1, 2, 3)]
+    outcomes = [(predictor.variant, prediction, elapsed)]
+    result = dict(prediction=prediction, expected=expected, time_ms=round(elapsed, 2), duration_s=20)
+    if comparison:
+        other = Predictor(comparison)
+        other_text, _, other_time = other.predict(source)
+        outcomes.append((other.variant, other_text, other_time))
+        result['comparison'] = dict(model=other.variant, prediction=other_text, time_ms=round(other_time, 2))
+    frames = [render(source, tensor, outcomes, expected, stage, font) for stage in (1, 2, 3)]
     target.parent.mkdir(parents=True, exist_ok=True)
     # Use an ASCII filename in the encoder, then move the result to its final name.
     with TemporaryDirectory(dir=target.parent) as temp:
@@ -85,8 +103,7 @@ def make_video(image, checkpoint, target, expected, font, poster):
         intermediate.replace(target)
     if poster:
         frames[-1].save(poster)
-    print(json.dumps(dict(prediction=prediction, expected=expected, time_ms=round(elapsed, 2),
-                          duration_s=20), ensure_ascii=False))
+    print(json.dumps(result, ensure_ascii=False))
 
 
 if __name__ == '__main__':
@@ -94,8 +111,12 @@ if __name__ == '__main__':
     parser.add_argument('image', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--expected', default='')
-    parser.add_argument('--checkpoint', default=CKPT, type=Path)
+    model = parser.add_mutually_exclusive_group()
+    model.add_argument('--model', choices=CHECKPOINTS, default='transformer')
+    model.add_argument('--checkpoint', type=Path)
+    parser.add_argument('--compare', choices=CHECKPOINTS, help='同一张图再运行一个模型并并排显示结果')
     parser.add_argument('--font', type=Path, default=Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts/msyh.ttc')
     parser.add_argument('--poster', type=Path)
     args = parser.parse_args()
-    make_video(args.image, args.checkpoint, args.output, args.expected, args.font, args.poster)
+    make_video(args.image, args.checkpoint or CHECKPOINTS[args.model], args.output, args.expected, args.font,
+               args.poster, CHECKPOINTS[args.compare] if args.compare else None)
