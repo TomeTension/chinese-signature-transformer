@@ -8,23 +8,32 @@ import numpy as np
 import torch
 
 from ctc import beam_decode
+from glyph_refine import refine
 from recognizer import build_model, decode
 from train import measure, read_split
 
 
 @torch.inference_mode()
-def score(model, data, alphabet, device):
+def score(model, data, alphabet, device, glyph_model=None):
     references = [''.join(alphabet[token - 1] for token in row if token) for row in data['labels'].tolist()]
     predictions = {'greedy': [], 'beam': []}
+    if glyph_model is not None:
+        predictions['glyph'] = []
     per_item = []
+    refinement_times = []
     for batch in data['images'].split(128):
         image = batch.to(device).float()[:, None] / 255
         logits = model(image).cpu()
         predictions['greedy'].extend(decode(row, alphabet) for row in logits.argmax(-1).tolist())
-        for row in logits:
+        for sample, row in zip(batch, logits):
             started = perf_counter()
-            predictions['beam'].append(beam_decode(row, alphabet))
+            beam = beam_decode(row, alphabet)
+            predictions['beam'].append(beam)
             per_item.append((perf_counter() - started) * 1000)
+            if glyph_model is not None:
+                started = perf_counter()
+                predictions['glyph'].append(refine(sample.numpy(), row, beam, alphabet, model.time_stride, glyph_model))
+                refinement_times.append((perf_counter() - started) * 1000)
 
     tight = data['tight'].tolist()
     repeated = [any(a == b for a, b in zip(ref, ref[1:])) for ref in references]
@@ -41,8 +50,11 @@ def score(model, data, alphabet, device):
         report[decoder] = metrics
     report['beam']['decode_ms_p50'] = float(np.median(per_item))
     report['beam']['decode_ms_p95'] = float(np.percentile(per_item, 95))
-    samples = [dict(index=i, target=ref, greedy=g, beam=b)
-               for i, (ref, g, b) in enumerate(zip(references, predictions['greedy'], predictions['beam']))]
+    if refinement_times:
+        report['glyph']['refine_ms_p50'] = float(np.median(refinement_times))
+        report['glyph']['refine_ms_p95'] = float(np.percentile(refinement_times, 95))
+    samples = [dict(index=i, target=ref, **{mode: values[i] for mode, values in predictions.items()})
+               for i, ref in enumerate(references)]
     return report, samples
 
 
@@ -51,6 +63,7 @@ def main():
     parser.add_argument('checkpoint', type=Path)
     parser.add_argument('--data', type=Path, default=Path('data/expanded'))
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--glyph-init', type=Path, help='为字形 Transformer 增测孤立单字复核')
     parser.add_argument('--cpu', action='store_true')
     args = parser.parse_args()
     torch.set_num_threads(4)
@@ -66,9 +79,17 @@ def main():
         model.to(memory_format=torch.channels_last)
     model.load_state_dict(state['model'])
     model.eval()
+    glyph_model = None
+    if args.glyph_init:
+        glyph_state = torch.load(args.glyph_init, map_location='cpu', weights_only=True)
+        if (glyph_state['variant'], state['variant'], glyph_state['alphabet']) != (
+                'glyph-transformer', 'glyph-transformer', alphabet):
+            raise ValueError('Glyph refinement requires matching word and isolated-glyph models.')
+        glyph_model = build_model(len(alphabet), glyph_state['variant']).eval()
+        glyph_model.load_state_dict(glyph_state['model'])
     result = dict(variant=state['variant'], epoch=state['epoch'], beam_width=8, frame_top_k=8)
     for split in ('val', 'test'):
-        metrics, samples = score(model, read_split(args.data, split), alphabet, device)
+        metrics, samples = score(model, read_split(args.data, split), alphabet, device, glyph_model)
         result[split] = metrics
         print(split, {mode: {key: values[key] for key in ('cer', 'exact')} for mode, values in metrics.items()},
               flush=True)

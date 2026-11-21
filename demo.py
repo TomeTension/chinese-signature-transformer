@@ -7,12 +7,12 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
-from recognizer import CHECKPOINTS, MODEL_LABELS, Predictor
+from recognizer import CHECKPOINTS, DEFAULT_MODEL, MODEL_LABELS, Predictor
 
 
 BG, INK, ACCENT, MUTED = '#edf2ef', '#173228', '#17664b', '#51665d'
 FONT = 'Microsoft YaHei UI'
-DECODER_LABELS = {'greedy': 'CTC 逐帧贪心', 'beam': 'CTC 前缀束搜索'}
+DECODER_LABELS = {'greedy': 'CTC 逐帧贪心', 'beam': 'CTC 前缀束搜索', 'glyph': '束搜索 + 字形复核'}
 
 
 class DemoWindow:
@@ -40,8 +40,8 @@ class DemoWindow:
             self.model_menu.grid(row=0, column=1, sticky='e', pady=(0, 4))
         else:
             tk.Label(header, text=model_label, font=(FONT, 11), bg=BG, fg=MUTED).grid(row=0, column=1, sticky='e')
-        self.decoder_menu = ttk.Combobox(header, values=list(DECODER_LABELS.values()), width=20, state='readonly')
-        self.decoder_menu.set(DECODER_LABELS[predictor.decoder])
+        self.decoder_menu = ttk.Combobox(header, width=20, state='readonly')
+        self.update_decoder_menu()
         self.decoder_menu.bind('<<ComboboxSelected>>', self.switch_decoder)
         self.decoder_menu.grid(row=1, column=1, sticky='e')
         content = tk.Frame(root, bg=BG)
@@ -91,17 +91,31 @@ class DemoWindow:
         if label == MODEL_LABELS[self.predictor.variant]:
             return
         try:
-            self.predictor = Predictor(self.model_paths[label], self.predictor.decoder)
-        except (OSError, RuntimeError) as error:
+            previous = self.predictor.decoder
+            replacement = Predictor(self.model_paths[label], 'beam')
+            if previous in replacement.decoders:
+                replacement.set_decoder(previous)
+            self.predictor = replacement
+        except (OSError, RuntimeError, ValueError) as error:
             self.model_menu.set(MODEL_LABELS[self.predictor.variant])
             messagebox.showerror('无法载入模型', str(error))
             return
         self.reset_result()
+        self.update_decoder_menu()
         self.status.configure(text=f'已切换到 {label}，点击「开始识别」。')
+
+    def update_decoder_menu(self):
+        self.decoder_menu.configure(values=[DECODER_LABELS[key] for key in self.predictor.decoders])
+        self.decoder_menu.set(DECODER_LABELS[self.predictor.decoder])
 
     def switch_decoder(self, _event=None):
         label = self.decoder_menu.get()
-        self.predictor.decoder = next(key for key, value in DECODER_LABELS.items() if value == label)
+        try:
+            self.predictor.set_decoder(next(key for key, value in DECODER_LABELS.items() if value == label))
+        except (OSError, RuntimeError, ValueError) as error:
+            self.update_decoder_menu()
+            messagebox.showerror('无法切换解码', str(error))
+            return
         self.reset_result()
         self.status.configure(text=f'已切换到 {label}，点击「开始识别」。')
 
@@ -171,9 +185,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', nargs='?', type=Path)
     model = parser.add_mutually_exclusive_group()
-    model.add_argument('--model', choices=CHECKPOINTS, default='transformer')
+    model.add_argument('--model', choices=CHECKPOINTS, default=DEFAULT_MODEL)
     model.add_argument('--checkpoint', type=Path)
-    parser.add_argument('--decoder', choices=('greedy', 'beam'), default='beam')
+    parser.add_argument('--decoder', choices=DECODER_LABELS)
     parser.add_argument('--gui', action='store_true', help='带图启动窗口')
     args = parser.parse_args()
     predictor = Predictor(args.checkpoint or CHECKPOINTS[args.model], args.decoder)

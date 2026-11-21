@@ -9,14 +9,14 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from recognizer import CHECKPOINTS, MODEL_LABELS, Predictor
+from recognizer import CHECKPOINTS, DEFAULT_MODEL, MODEL_LABELS, Predictor
 
 
 BG, DARK, GREEN, MUTED = '#eef3ef', '#172f27', '#17664b', '#51685d'
 RESOLUTION = (1280, 720)
 
 
-def render(source, processed, outputs, expected, stage, font_path, decoder):
+def render(source, processed, outputs, expected, stage, font_path):
     frame = Image.new('RGB', RESOLUTION, BG)
     draw = ImageDraw.Draw(frame)
 
@@ -25,7 +25,7 @@ def render(source, processed, outputs, expected, stage, font_path, decoder):
 
     draw.rectangle((0, 0, 1279, 151), fill=DARK)
     label(56, 33, '中文手写签名识别', 50, 'white')
-    models = '  /  '.join(MODEL_LABELS[variant] for variant, _, _ in outputs)
+    models = '  /  '.join(MODEL_LABELS[variant] for variant, _, _, _ in outputs)
     label(58, 101, f'深度学习实践  /  {models}', 24, '#c5ddce')
 
     stages = ('读取本人手写签名', '裁切与笔迹归一化', '模型推理输出')
@@ -49,7 +49,7 @@ def render(source, processed, outputs, expected, stage, font_path, decoder):
         label(585, 352, '已读取图像', 27, MUTED)
 
     if stage >= 3 and len(outputs) == 2:
-        for x, (variant, prediction, elapsed) in zip((558, 818), outputs):
+        for x, (variant, prediction, elapsed, _) in zip((558, 818), outputs):
             name = MODEL_LABELS[variant].removesuffix(' + CTC')
             label(x, 470, name, 20, GREEN)
             label(x, 510, prediction or '空串', 36)
@@ -58,7 +58,7 @@ def render(source, processed, outputs, expected, stage, font_path, decoder):
             label(1070, 470, '人工标注', 20, MUTED)
             label(1070, 510, expected, 36)
     elif stage >= 3:
-        _, prediction, elapsed = outputs[0]
+        _, prediction, elapsed, _ = outputs[0]
         label(558, 465, '识别结果', 23, GREEN)
         label(558, 501, prediction or '未识别到汉字', 55)
         label(558, 584, f'CPU 预处理与推理   {elapsed:.1f} ms', 20, MUTED)
@@ -69,24 +69,30 @@ def render(source, processed, outputs, expected, stage, font_path, decoder):
     else:
         label(558, 486, '预处理：去背景阴影、裁切、等比缩放' if stage == 2 else '读取原始 JPEG 签名照片', 25, MUTED)
 
-    method = 'CTC 前缀束搜索' if decoder == 'beam' else 'CTC 逐帧贪心'
-    label(56, 668, f'{method}按从左到右的顺序输出汉字。', 19, MUTED)
+    methods = {'beam': 'CTC 前缀束搜索', 'greedy': 'CTC 逐帧贪心', 'glyph': 'CTC 束搜索 + 字形复核'}
+    method = methods[outputs[0][3]]
+    if len(outputs) == 2 and outputs[1][3] != outputs[0][3]:
+        method = f'左侧 {method}    /    右侧 {methods[outputs[1][3]]}'
+    label(56, 668, method, 19, MUTED)
     return frame
 
 
-def make_video(image, checkpoint, target, expected, font, poster, comparison=None, decoder='greedy'):
+def make_video(image, checkpoint, target, expected, font, poster, comparison=None, decoder=None,
+               comparison_decoder=None):
     predictor = Predictor(checkpoint, decoder)
     with Image.open(image) as opened:
         source = ImageOps.exif_transpose(opened).convert('RGB')
         prediction, tensor, elapsed = predictor.predict(source)
-    outcomes = [(predictor.variant, prediction, elapsed)]
-    result = dict(prediction=prediction, expected=expected, time_ms=round(elapsed, 2), duration_s=20)
+    outcomes = [(predictor.variant, prediction, elapsed, predictor.decoder)]
+    result = dict(prediction=prediction, expected=expected, time_ms=round(elapsed, 2), duration_s=20,
+                  decoder=predictor.decoder)
     if comparison:
-        other = Predictor(comparison, decoder)
+        other = Predictor(comparison, comparison_decoder)
         other_text, _, other_time = other.predict(source)
-        outcomes.append((other.variant, other_text, other_time))
-        result['comparison'] = dict(model=other.variant, prediction=other_text, time_ms=round(other_time, 2))
-    frames = [render(source, tensor, outcomes, expected, stage, font, decoder) for stage in (1, 2, 3)]
+        outcomes.append((other.variant, other_text, other_time, other.decoder))
+        result['comparison'] = dict(model=other.variant, prediction=other_text, time_ms=round(other_time, 2),
+                                    decoder=other.decoder)
+    frames = [render(source, tensor, outcomes, expected, stage, font) for stage in (1, 2, 3)]
     target.parent.mkdir(parents=True, exist_ok=True)
     # Use an ASCII filename in the encoder, then move the result to its final name.
     with TemporaryDirectory(dir=target.parent) as temp:
@@ -113,12 +119,13 @@ if __name__ == '__main__':
     parser.add_argument('output', type=Path)
     parser.add_argument('--expected', default='')
     model = parser.add_mutually_exclusive_group()
-    model.add_argument('--model', choices=CHECKPOINTS, default='transformer')
+    model.add_argument('--model', choices=CHECKPOINTS, default=DEFAULT_MODEL)
     model.add_argument('--checkpoint', type=Path)
     parser.add_argument('--compare', choices=CHECKPOINTS, help='同一张图再运行一个模型并并排显示结果')
-    parser.add_argument('--decoder', choices=('greedy', 'beam'), default='beam')
+    parser.add_argument('--decoder', choices=('greedy', 'beam', 'glyph'))
+    parser.add_argument('--compare-decoder', choices=('greedy', 'beam', 'glyph'))
     parser.add_argument('--font', type=Path, default=Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts/msyh.ttc')
     parser.add_argument('--poster', type=Path)
     args = parser.parse_args()
     make_video(args.image, args.checkpoint or CHECKPOINTS[args.model], args.output, args.expected, args.font,
-               args.poster, CHECKPOINTS[args.compare] if args.compare else None, args.decoder)
+               args.poster, CHECKPOINTS[args.compare] if args.compare else None, args.decoder, args.compare_decoder)

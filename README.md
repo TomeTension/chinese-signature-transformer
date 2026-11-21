@@ -1,6 +1,6 @@
 # 中文手写签名识别
 
-输入一张横排手写中文签名图像，输出从左到右的汉字序列。CNN + Transformer 对卷积生成的列特征建模，ViT 对二维图像块做全局自注意力。两个模型系列均通过 CTC 输出可变长度的文本。仓库附带四套离线推理权重。
+输入一张横排手写中文签名图像，输出从左到右的汉字序列。CNN + Transformer 对卷积生成的列特征建模，ViT 对二维图像块做全局自注意力。两个模型系列均通过 CTC 输出可变长度的文本。仓库附带五套短串识别权重和一套单字复核权重。
 
 ## 运行演示
 
@@ -12,6 +12,7 @@ python demo.py
 python demo.py "path/to/signature.jpg"
 python demo.py "path/to/signature.jpg" --model vit
 python demo.py "path/to/signature.jpg" --model vit-dense --decoder beam
+python demo.py "path/to/signature.jpg" --model glyph-transformer --decoder glyph
 ```
 
 `--gui` 可带图启动窗口。界面可选择前缀束搜索或逐帧贪心解码。`render_demo.py` 可将实际推理导出为 20 秒 MP4。`--compare vit-dense` 在结果帧显示重叠图像块 ViT 的真实输出，`--expected` 仅用于显示人工标注。
@@ -63,7 +64,25 @@ python evaluate_dual.py runs/expanded-vit/best.pt --out runs/upgrade-eval/vit.js
 python evaluate_dual.py runs/vit-dense/best.pt --out runs/upgrade-eval/dense.json
 ```
 
-束搜索宽度为 8，无需姓名词典。CNN + Transformer 的 CER 从 19.81% 降为 19.20%，成为默认组合。相同束搜索条件下，横向步幅 4 的 ViT 达到 24.07%，原 ViT 为 31.83%。困难样本版紧字距 CER 为 25.29%，整体 CER 为 20.08%。`experiments/improvements.json` 提供各组准确率与分组指标。
+束搜索宽度为 8，无需姓名词典。该轮实验中，CNN + Transformer 的 CER 从 19.81% 降为 19.20%。相同束搜索条件下，横向步幅 4 的 ViT 达到 24.07%，原 ViT 为 31.83%。困难样本版紧字距 CER 为 25.29%，整体 CER 为 20.08%。`experiments/improvements.json` 提供各组准确率与分组指标。
+
+### 字形预训练与局部复核
+
+进一步从 CASIA 第二个训练归档补入 56 位书写者，训练集仍为 64,000 条短串。固定原验证和测试文件。新增残差笔画编码器，在孤立字上预训练后迁移到短串模型，并在两个相邻同字的中心之间监督一个 CTC 空白位置。
+
+默认使用字形预训练 Transformer 和 `glyph` 解码。它先用 CTC 束搜索得到短串，再对候选字强制对齐，从局部笔迹中裁取字图并用单字分类器复核。复核保留候选短串的长度。新组合在同一 3,000 条合成短串上的 CER 为 **12.27%**，整串准确率为 **73.53%**。
+
+```powershell
+python fetch_casia.py --part2-writers 56 --jobs 16
+python prepare_glyphs.py
+python pretrain_glyphs.py --epochs 14
+python train.py --data data/glyph --out runs/transformer-writers --epochs 20 --variant transformer
+python train.py --data data/glyph --out runs/glyph-transformer --variant glyph-transformer --init runs/glyph-pretrain/glyph_init.pt --boundary-weight .15 --epochs 24
+python evaluate_dual.py runs/transformer-writers/best.pt --data data/glyph --out runs/upgrade-eval/writers.json
+python evaluate_dual.py runs/glyph-transformer/best.pt --data data/glyph --glyph-init runs/glyph-pretrain/glyph_init.pt --out runs/upgrade-eval/glyph.json
+```
+
+新增书写者划分和同口径的对照指标见 `experiments/glyph_dataset.json` 与 `experiments/glyph_revision.json`。
 
 ## 参考
 
@@ -71,5 +90,7 @@ python evaluate_dual.py runs/vit-dense/best.pt --out runs/upgrade-eval/dense.jso
 - A. Vaswani et al. [Attention Is All You Need](https://arxiv.org/abs/1706.03762), NeurIPS 2017.
 - A. Graves et al. [Connectionist Temporal Classification](https://www.cs.toronto.edu/~graves/icml_2006.pdf), ICML 2006.
 - A. Dosovitskiy et al. [An Image Is Worth 16x16 Words](https://arxiv.org/abs/2010.11929), ICLR 2021.
+- R. Baena, S. Kalleli, M. Aubry. [General Detection-based Text Line Recognition](https://proceedings.neurips.cc/paper_files/paper/2024/hash/4acb23d5d9b4bea566799afac0ee3125-Abstract-Conference.html), NeurIPS 2024.
+- M.-M. Yu et al. [An Approach for Handwritten Chinese Text Recognition Unifying Character Segmentation and Recognition](https://doi.org/10.1016/j.patcog.2024.110373), Pattern Recognition 2024.
 
 项目的 GNT 读取、数据合成、模型组合、训练流程、评估与交互界面为课程实现，网络算子与 CTC 损失采用 PyTorch。合成短串测试集用于衡量跨书写者的代理任务表现，任意实拍签名的识别准确率仍需使用独立的实拍签名集评估。

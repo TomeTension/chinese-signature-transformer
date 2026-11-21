@@ -58,6 +58,11 @@ def train(args):
                   if name != 'tight'}
     val = read_split(args.data, 'val')
     model = build_model(len(alphabet), args.variant).to(device)
+    if args.init:
+        initial = torch.load(args.init, map_location='cpu', weights_only=True)
+        if initial['alphabet'] != alphabet or initial['variant'] != args.variant:
+            raise ValueError('Initialization and training model or character list differ.')
+        model.load_state_dict(initial['model'])
     if gpu:
         model.to(memory_format=torch.channels_last)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=.01, fused=gpu)
@@ -67,7 +72,8 @@ def train(args):
                 hardware=torch.cuda.get_device_name() if gpu else platform.processor(),
                 software=f'Python {platform.python_version()}, PyTorch {torch.__version__}, {platform.system()}',
                 seed=args.seed, batch_size=args.batch, epochs=args.epochs, lr=args.lr,
-                optimizer='AdamW', center_weight=args.center_weight, alphabet_size=len(alphabet))
+                optimizer='AdamW', center_weight=args.center_weight, alphabet_size=len(alphabet),
+                boundary_weight=args.boundary_weight, initialization=args.init.name if args.init else None)
     args.out.mkdir(parents=True, exist_ok=True)
     save_json(args.out / 'config.json', meta)
     print(json.dumps(meta, ensure_ascii=False), flush=True)
@@ -91,10 +97,17 @@ def train(args):
                 logits = model(image)
             logits = logits.float()
             frames = torch.full_like(lengths, logits.shape[1])
-            ctc = criterion(logits.log_softmax(-1).transpose(0, 1), sequence, frames, lengths)
+            log_probs = logits.log_softmax(-1)
+            ctc = criterion(log_probs.transpose(0, 1), sequence, frames, lengths)
             centers = logits.gather(1, columns[:, :, None].expand(-1, -1, logits.shape[-1]))
             center_loss = F.cross_entropy(centers.flatten(0, 1), sequence.flatten(), ignore_index=0)
             loss = ctc + args.center_weight * center_loss
+            if args.boundary_weight:
+                left, right = columns[:, :-1], columns[:, 1:]
+                repeated = (sequence[:, 1:] == sequence[:, :-1]) & (sequence[:, 1:] != 0) & (right - left > 1)
+                midpoints = (left + right) // 2
+                blank_cost = -log_probs[..., 0].gather(1, midpoints)
+                loss = loss + args.boundary_weight * (blank_cost * repeated).sum() / repeated.sum().clamp_min(1)
             loss.backward()
             nn.utils.clip_grad_norm_(model.parameters(), 5.)
             optimizer.step()
@@ -125,7 +138,8 @@ def train(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--variant', choices=['transformer', 'local', 'vit', 'vit-dense', 'transformer-robust'],
+    parser.add_argument('--variant', choices=['transformer', 'local', 'vit', 'vit-dense', 'transformer-robust',
+                                              'glyph-transformer'],
                         default='transformer')
     parser.add_argument('--data', type=Path, default=Path('data/prepared'))
     parser.add_argument('--out', type=Path)
@@ -133,6 +147,8 @@ if __name__ == '__main__':
     parser.add_argument('--batch', type=int, default=128)
     parser.add_argument('--lr', type=float, default=.0015)
     parser.add_argument('--center-weight', type=float, default=.6)
+    parser.add_argument('--boundary-weight', type=float, default=0.)
+    parser.add_argument('--init', type=Path)
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--cpu', action='store_true')
     args = parser.parse_args()

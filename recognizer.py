@@ -9,14 +9,19 @@ import torch
 from torch import nn
 
 from ctc import beam_decode
+from glyph_refine import refine
 
 ROOT = Path(__file__).resolve().parent
 HEIGHT, WIDTH, STRIDE = 40, 176, 4
 CKPT = ROOT / 'weights' / 'signature.pt'
+GLYPH_INIT = ROOT / 'weights' / 'glyph-init.pt'
+DEFAULT_MODEL = 'glyph-transformer'
 CHECKPOINTS = {'transformer': CKPT, 'transformer-robust': ROOT / 'weights' / 'transformer-robust.pt',
-               'vit': ROOT / 'weights' / 'vit.pt', 'vit-dense': ROOT / 'weights' / 'vit-dense.pt'}
+               'vit': ROOT / 'weights' / 'vit.pt', 'vit-dense': ROOT / 'weights' / 'vit-dense.pt',
+               'glyph-transformer': ROOT / 'weights' / 'glyph-transformer.pt'}
 MODEL_LABELS = {'transformer': 'CNN + Transformer + CTC', 'local': 'CNN–MLP + CTC', 'vit': 'ViT + CTC',
-                'vit-dense': 'ViT（步幅 4） + CTC', 'transformer-robust': 'CNN + Transformer（困难样本） + CTC'}
+                'vit-dense': 'ViT（步幅 4） + CTC', 'transformer-robust': 'CNN + Transformer（困难样本） + CTC',
+                'glyph-transformer': '字形预训练 Transformer + CTC'}
 
 
 def fit_ink(ink):
@@ -124,6 +129,48 @@ class VisionTransformer(nn.Module):
         return self.output(columns)
 
 
+class ResidualStrokeBlock(nn.Module):
+    def __init__(self, incoming, outgoing, stride):
+        super().__init__()
+        self.main = nn.Sequential(nn.Conv2d(incoming, outgoing, 3, stride, 1, bias=False),
+                                  nn.BatchNorm2d(outgoing), nn.GELU(),
+                                  nn.Conv2d(outgoing, outgoing, 3, padding=1, bias=False),
+                                  nn.BatchNorm2d(outgoing))
+        self.shortcut = nn.Sequential(nn.Conv2d(incoming, outgoing, 1, stride, bias=False),
+                                      nn.BatchNorm2d(outgoing))
+        self.activation = nn.GELU()
+
+    def forward(self, image):
+        return self.activation(self.main(image) + self.shortcut(image))
+
+
+class GlyphTransformer(nn.Module):
+    """Share stroke features and class embeddings across glyph and sequence training."""
+    time_stride = STRIDE
+
+    def __init__(self, classes):
+        super().__init__()
+        self.features = nn.Sequential(ResidualStrokeBlock(1, 32, (2, 2)),
+                                      ResidualStrokeBlock(32, 64, (2, 2)),
+                                      ResidualStrokeBlock(64, 96, (2, 1)))
+        self.project = nn.Linear(96 * 5, 144)
+        self.position = nn.Parameter(torch.empty(1, WIDTH // STRIDE, 144))
+        nn.init.trunc_normal_(self.position, std=.02)
+        layer = nn.TransformerEncoderLayer(144, 4, 288, .1, activation='gelu',
+                                           batch_first=True, norm_first=True)
+        self.encoder = nn.TransformerEncoder(layer, 3, enable_nested_tensor=False)
+        self.output = nn.Sequential(nn.LayerNorm(144), nn.Linear(144, classes + 1))
+
+    def tokens(self, image):
+        return self.project(self.features(image).permute(0, 3, 1, 2).flatten(2))
+
+    def glyph_logits(self, image):
+        return self.output(self.tokens(image).mean(dim=1))[:, 1:]
+
+    def forward(self, image):
+        return self.output(self.encoder(self.tokens(image) + self.position))
+
+
 def build_model(classes, variant):
     if variant == 'vit':
         return VisionTransformer(classes)
@@ -131,6 +178,8 @@ def build_model(classes, variant):
         return VisionTransformer(classes, time_stride=STRIDE)
     if variant == 'transformer-robust':
         return SignatureNet(classes)
+    if variant == 'glyph-transformer':
+        return GlyphTransformer(classes)
     return SignatureNet(classes, variant)
 
 
@@ -151,15 +200,34 @@ def edit_distance(source, target):
 
 
 class Predictor:
-    def __init__(self, checkpoint=CKPT, decoder='greedy'):
+    def __init__(self, checkpoint=CHECKPOINTS[DEFAULT_MODEL], decoder=None):
         torch.set_num_threads(2)
         state = torch.load(checkpoint, map_location='cpu', weights_only=True)
         self.alphabet = state['alphabet']
         self.variant = state['variant']
-        self.decoder = decoder
         self.model = build_model(len(self.alphabet), self.variant)
         self.model.load_state_dict(state['model'])
         self.model.eval()
+        self.glyph_classifier = None
+        self.set_decoder(decoder or ('glyph' if 'glyph' in self.decoders else 'beam'))
+
+    @property
+    def decoders(self):
+        if self.variant == 'glyph-transformer' and GLYPH_INIT.is_file():
+            return ('greedy', 'beam', 'glyph')
+        return ('greedy', 'beam')
+
+    def set_decoder(self, decoder):
+        if decoder not in self.decoders:
+            raise ValueError(f'{decoder} is unavailable for this model or its glyph weights are missing.')
+        if decoder == 'glyph' and self.glyph_classifier is None:
+            state = torch.load(GLYPH_INIT, map_location='cpu', weights_only=True)
+            if (state['variant'], state['alphabet']) != ('glyph-transformer', self.alphabet):
+                raise ValueError('Glyph classifier and signature model differ.')
+            classifier = build_model(len(self.alphabet), state['variant'])
+            classifier.load_state_dict(state['model'])
+            self.glyph_classifier = classifier.eval()
+        self.decoder = decoder
 
     @torch.inference_mode()
     def predict(self, image):
@@ -167,8 +235,10 @@ class Predictor:
         ink = preprocess(image)
         tensor = torch.from_numpy(ink).float()[None, None] / 255
         logits = self.model(tensor)[0]
-        if self.decoder == 'beam':
-            text = beam_decode(logits, self.alphabet)
-        else:
+        if self.decoder == 'greedy':
             text = decode(logits.argmax(dim=-1).tolist(), self.alphabet)
+        else:
+            text = beam_decode(logits, self.alphabet)
+            if self.decoder == 'glyph':
+                text = refine(ink, logits, text, self.alphabet, self.model.time_stride, self.glyph_classifier)
         return text, ink, (perf_counter() - start) * 1000

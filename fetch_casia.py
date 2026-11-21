@@ -106,8 +106,13 @@ if __name__ == '__main__':
     parser.add_argument('--val-writers', type=int, default=6)
     parser.add_argument('--test-writers', type=int, default=8)
     parser.add_argument('--extra-train-writers', type=int, default=0)
+    parser.add_argument('--part2-writers', type=int, default=0,
+                        help='仅下载第二个训练归档的指定数量书写者到 train_extra')
     parser.add_argument('--jobs', type=int, default=8)
     args = parser.parse_args()
+    if args.part2_writers:
+        fetch('Gnt1.1TrainPart2.zip', {'train_extra': args.part2_writers}, args.out, args.jobs)
+        raise SystemExit(0)
     fetch('Gnt1.1TrainPart1.zip', {'train': args.train_writers, 'val': args.val_writers}, args.out,
           args.jobs, args.extra_train_writers)
     fetch('Gnt1.1Test.zip', {'test': args.test_writers}, args.out, args.jobs)
