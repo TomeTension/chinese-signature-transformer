@@ -10,7 +10,7 @@ import torch
 from ctc import beam_candidates
 from data import collect, compose
 from glyph_refine import refinement_scores
-from recognizer import build_model
+from recognizer import VIEW_MODES, build_model, inference_logits
 from surname_prior import PROJECT_COMPOUND, PROJECT_SINGLE, REPORT_SINGLE, SurnamePrior
 from train import measure
 
@@ -77,14 +77,15 @@ def name_examples(gnt, split, alphabet, prior):
 
 
 @torch.inference_mode()
-def predictions(model, classifier, alphabet, images, prior, strengths, device):
+def predictions(model, classifier, alphabet, images, prior, strengths, device, views='single'):
     outputs = {strength: [] for strength in strengths}
     for images_batch in torch.from_numpy(images).split(128):
-        logits = model(images_batch.to(device).float()[:, None] / 255).cpu()
+        image = images_batch.to(device).float()[:, None] / 255
+        logits = inference_logits(model, image, views).cpu()
         for ink, row in zip(images_batch.numpy(), logits):
             candidates = beam_candidates(row, alphabet)
             scores_by_text = {}
-            for strength in strengths:
+            for strength in outputs:
                 text = prior.rerank(candidates, strength)
                 if text not in scores_by_text:
                     scores_by_text[text] = refinement_scores(ink, row, text, alphabet, model.time_stride, classifier)
@@ -119,8 +120,12 @@ def main():
     parser.add_argument('--gnt', type=Path, default=Path('data/casia'))
     parser.add_argument('--checkpoint', type=Path, default=Path('weights/glyph-transformer.pt'))
     parser.add_argument('--glyph-init', type=Path, default=Path('weights/glyph-init.pt'))
+    parser.add_argument('--views', choices=VIEW_MODES, default='single')
+    parser.add_argument('--strength', type=float, help='固定姓名模式的先验强度，不在验证集重新选取')
     parser.add_argument('--out', type=Path, required=True)
     args = parser.parse_args()
+    if args.strength is not None and (not np.isfinite(args.strength) or args.strength < 0):
+        parser.error('--strength must be finite and nonnegative')
     torch.set_num_threads(4)
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     if device.type == 'cuda':
@@ -140,17 +145,21 @@ def main():
     classifier.load_state_dict(glyph_state['model'])
     prior = SurnamePrior(alphabet)
     images, refs, lengths, groups = name_examples(args.gnt, 'val', alphabet, prior)
-    output = predictions(model, classifier, alphabet, images, prior, STRENGTHS, device)
+    strengths = STRENGTHS if args.strength is None else (0., args.strength)
+    output = predictions(model, classifier, alphabet, images, prior, strengths, device, args.views)
     val = {strength: summarize(refs, preds, lengths, groups) for strength, preds in output.items()}
-    chosen = min(STRENGTHS, key=lambda strength: (val[strength]['all']['prefix_error'], val[strength]['all']['cer'], strength))
+    chosen = args.strength
+    if chosen is None:
+        chosen = min(strengths, key=lambda value: (val[value]['all']['prefix_error'], val[value]['all']['cer'], value))
     print('Validation', {strength: (value['all']['prefix_error'], value['all']['cer'])
                          for strength, value in val.items()}, 'selected', chosen, flush=True)
-    result = dict(strength=chosen, single_count=len(prior.single), compound_count=len(prior.compound), validation=val)
+    result = dict(strength=chosen, views=args.views, single_count=len(prior.single),
+                  compound_count=len(prior.compound), validation=val)
     details = {}
     for label, data in [('fixed_test', fixed_examples(args.data / 'test.npz', alphabet)),
                         ('name_test', name_examples(args.gnt, 'test', alphabet, prior))]:
         images, refs, lengths, groups = data
-        outputs = predictions(model, classifier, alphabet, images, prior, (0., chosen), device)
+        outputs = predictions(model, classifier, alphabet, images, prior, (0., chosen), device, args.views)
         result[label] = {key: summarize(refs, outputs[strength], lengths, groups)
                          for key, strength in [('default', 0.), ('surname', chosen)]}
         details[label] = [dict(index=i, target=ref, default=first, surname=second, size=size, group=group)

@@ -9,12 +9,12 @@ import torch
 
 from ctc import beam_decode
 from glyph_refine import refine
-from recognizer import build_model, decode
+from recognizer import GLYPH_VARIANTS, VIEW_MODES, build_model, decode, inference_logits
 from train import measure, read_split
 
 
 @torch.inference_mode()
-def score(model, data, alphabet, device, glyph_model=None):
+def score(model, data, alphabet, device, glyph_model=None, views='single'):
     references = [''.join(alphabet[token - 1] for token in row if token) for row in data['labels'].tolist()]
     predictions = {'greedy': [], 'beam': []}
     if glyph_model is not None:
@@ -23,7 +23,7 @@ def score(model, data, alphabet, device, glyph_model=None):
     refinement_times = []
     for batch in data['images'].split(128):
         image = batch.to(device).float()[:, None] / 255
-        logits = model(image).cpu()
+        logits = inference_logits(model, image, views).cpu()
         predictions['greedy'].extend(decode(row, alphabet) for row in logits.argmax(-1).tolist())
         for sample, row in zip(batch, logits):
             started = perf_counter()
@@ -64,6 +64,7 @@ def main():
     parser.add_argument('--data', type=Path, default=Path('data/expanded'))
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--glyph-init', type=Path, help='为字形 Transformer 增测孤立单字复核')
+    parser.add_argument('--views', choices=VIEW_MODES, default='single')
     parser.add_argument('--cpu', action='store_true')
     args = parser.parse_args()
     torch.set_num_threads(4)
@@ -82,14 +83,14 @@ def main():
     glyph_model = None
     if args.glyph_init:
         glyph_state = torch.load(args.glyph_init, map_location='cpu', weights_only=True)
-        if (glyph_state['variant'], state['variant'], glyph_state['alphabet']) != (
-                'glyph-transformer', 'glyph-transformer', alphabet):
+        if (glyph_state['variant'] != 'glyph-transformer' or state['variant'] not in GLYPH_VARIANTS
+                or glyph_state['alphabet'] != alphabet):
             raise ValueError('Glyph refinement requires matching word and isolated-glyph models.')
         glyph_model = build_model(len(alphabet), glyph_state['variant']).eval()
         glyph_model.load_state_dict(glyph_state['model'])
-    result = dict(variant=state['variant'], epoch=state['epoch'], beam_width=8, frame_top_k=8)
+    result = dict(variant=state['variant'], epoch=state['epoch'], beam_width=8, frame_top_k=8, views=args.views)
     for split in ('val', 'test'):
-        metrics, samples = score(model, read_split(args.data, split), alphabet, device, glyph_model)
+        metrics, samples = score(model, read_split(args.data, split), alphabet, device, glyph_model, args.views)
         result[split] = metrics
         print(split, {mode: {key: values[key] for key in ('cer', 'exact')} for mode, values in metrics.items()},
               flush=True)

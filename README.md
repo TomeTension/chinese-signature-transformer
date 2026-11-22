@@ -1,6 +1,6 @@
 # 中文手写签名识别
 
-输入一张横排手写中文签名图像，输出从左到右的汉字序列。CNN + Transformer 对卷积生成的列特征建模，ViT 对二维图像块做全局自注意力。两个模型系列均通过 CTC 输出可变长度的文本。仓库附带五套短串识别权重和一套单字复核权重。
+输入一张横排手写中文签名图像，输出从左到右的汉字序列。CNN + Transformer 对卷积生成的列特征建模，ViT 对二维图像块做全局自注意力。两个模型系列均通过 CTC 输出可变长度的文本。仓库附带七套短串识别权重和一套单字复核权重。
 
 ## 运行演示
 
@@ -70,7 +70,7 @@ python evaluate_dual.py runs/vit-dense/best.pt --out runs/upgrade-eval/dense.jso
 
 进一步从 CASIA 第二个训练归档补入 56 位书写者，训练集仍为 64,000 条短串。固定原验证和测试文件。新增残差笔画编码器，在孤立字上预训练后迁移到短串模型，并在两个相邻同字的中心之间监督一个 CTC 空白位置。
 
-默认使用字形预训练 Transformer 和 `glyph` 解码。它先用 CTC 束搜索得到短串，再对候选字强制对齐，从局部笔迹中裁取字图并用单字分类器复核。复核保留候选短串的长度。新组合在同一 3,000 条合成短串上的 CER 为 **12.27%**，整串准确率为 **73.53%**。
+`glyph` 解码先用 CTC 束搜索得到短串，再对候选字强制对齐，从局部笔迹中裁取字图并用单字分类器复核。复核保留候选短串的长度。初版字形预训练模型在同一 3,000 条合成短串上的 CER 为 **12.27%**，整串准确率为 **73.53%**。
 
 ```powershell
 python fetch_casia.py --part2-writers 56 --jobs 16
@@ -86,7 +86,7 @@ python evaluate_dual.py runs/glyph-transformer/best.pt --data data/glyph --glyph
 
 ### 姓名模式
 
-识别明确为中文姓名的图片时，在字形预训练模型的解码下拉框选择「姓名模式 · 姓氏先验」。CLI 也可指定 `--decoder surname`。该模式在 CTC 候选和单字复核两个阶段有限度地提高匹配单姓、复姓的候选分数。姓名表由项目词表、教育部公开语料姓氏统计和公安部《二〇二一年全国姓名报告》的复姓资料合并，当前模型字表内覆盖 122 个单姓、21 个复姓。模式在本地运行，字表内的表外姓氏仍可输出。
+识别明确为中文姓名的图片时，在支持字形复核的模型上选择「姓名模式 · 姓氏先验」。CLI 也可指定 `--decoder surname`。该模式在 CTC 候选和单字复核两个阶段有限度地提高匹配单姓、复姓的候选分数。姓名表由项目词表、教育部公开语料姓氏统计和公安部《二〇二一年全国姓名报告》的复姓资料合并，当前模型字表内覆盖 122 个单姓、21 个复姓。模式在本地运行，字表内的表外姓氏仍可输出。
 
 ```powershell
 python demo.py "path/to/signature.jpg" --decoder surname
@@ -94,6 +94,37 @@ python evaluate_surnames.py --out runs/surname-eval/metrics.json
 ```
 
 冻结权重，以另行合成的姓名验证集选取先验强度，再独立测试。原测试中的 922 条姓氏候选样本，姓氏位置错误从 77 条减至 62 条。1,000 条带明确姓氏标注的合成姓名中，姓氏位置错误从 105 条减至 84 条。对原始随机短串全量启用时，字符错误率从 12.29% 升至 12.50%。通用输入默认使用字形复核，姓名模式由操作者选择。完整指标见 `experiments/surname_prior.json`。
+
+### 多尺度视觉编码与重注入
+
+三层 CNN 的浅、中、深特征在同一横列对齐。视觉重注入模型将编码前笔画 token 按门控残差加入 Transformer 后两层。部署默认用原图及上下各平移 1 像素的视图，逐列平均对数概率。现有 3,000 条合成测试短串上，默认组合的 CER 为 **10.40%**，整串准确率为 **76.87%**。界面可关闭三视图，或切换到专门面向人工模糊和低对比输入的弱笔迹增强模型。姓氏先验可与这些模型组合。
+
+```powershell
+python demo.py "path/to/signature.jpg" --model visual-reinject --views vertical
+python demo.py "path/to/signature.jpg" --model visual-augmented --views single
+```
+
+从前一节得到的 `data/glyph` 与 `weights/glyph-transformer.pt` 出发复现消融。各试验使用同一批重组训练样本和原验证、测试集。
+
+```powershell
+python prepare_visual_data.py
+$common = @('--data', 'data/visual', '--init', 'weights/glyph-transformer.pt', '--epochs', '6', '--batch', '256', '--lr', '.0004', '--boundary-weight', '.15', '--order-seed', '142')
+python train.py @common --variant glyph-transformer --out runs/visual-control
+python train.py @common --variant visual-pyramid --out runs/visual-pyramid
+python train.py @common --variant visual-reinject --out runs/visual-reinject
+python train.py @common --variant visual-supervised --out runs/visual-supervised --visual-center-weight .25
+python train.py @common --variant visual-augmented --out runs/visual-augmented --visual-center-weight .25 --weak-ink-probability .35
+python evaluate_dual.py runs/visual-reinject/best.pt --data data/visual --glyph-init weights/glyph-init.pt --views vertical --out runs/visual-eval/visual-reinject-vertical.json
+python diagnose_visual.py runs/visual-supervised/best.pt runs/visual-augmented/best.pt --split test --out runs/visual-eval/stress-test.json
+```
+
+`experiments/visual_encoder.json` 汇总正常图像、人工退化图像、冻结分支干预和多视图复测，默认配置依据验证 CER 选出。
+
+默认视觉模型沿用姓名模式的 2.0 先验强度。在相同的 922 条候选姓氏短串上，错误数从通用解码的 74 条降至 50 条。可用下列命令复现。
+
+```powershell
+python evaluate_surnames.py --checkpoint weights/visual-reinject.pt --data data/visual --views vertical --strength 2.0 --out runs/visual-eval/surname.json
+```
 
 ## 参考
 
@@ -105,5 +136,7 @@ python evaluate_surnames.py --out runs/surname-eval/metrics.json
 - M.-M. Yu et al. [An Approach for Handwritten Chinese Text Recognition Unifying Character Segmentation and Recognition](https://doi.org/10.1016/j.patcog.2024.110373), Pattern Recognition 2024.
 - 教育部 [2011 年中国语言生活状况报告](https://www.moe.gov.cn/jyb_xwfb/xw_fbh/moe_2606/s6193/s6492/s6494/201201/t20120109_136627.html) 的语料单姓统计。
 - 公安部户政管理研究中心 [二〇二一年全国姓名报告](https://gat.hunan.gov.cn/gat/jwgk/jwzx/gabyw/202201/t20220126_22471460.html) 的常见复姓资料。
+- Y. Du et al. [SVTR: Scene Text Recognition with a Single Visual Model](https://ijcai.org/proceedings/2022/124), IJCAI 2022.
+- B. E. Harrath et al. [Adaptive Multi-Scale Feature Fusion for Paragraph-Level Handwritten Text Recognition](https://openaccess.thecvf.com/content/WACV2026W/VisionDocs/papers/edine_Adaptive_Multi-Scale_Feature_Fusion_for_Paragraph-Level_Handwritten_Text_Recognition_via_WACVW_2026_paper.pdf), WACV Workshops 2026.
 
 项目的 GNT 读取、数据合成、模型组合、训练流程、评估与交互界面为课程实现，网络算子与 CTC 损失采用 PyTorch。合成短串测试集用于衡量跨书写者的代理任务表现，任意实拍签名的识别准确率仍需使用独立的实拍签名集评估。

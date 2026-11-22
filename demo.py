@@ -7,7 +7,7 @@ from tkinter import filedialog, messagebox, ttk
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
-from recognizer import CHECKPOINTS, DEFAULT_MODEL, MODEL_LABELS, Predictor
+from recognizer import CHECKPOINTS, DEFAULT_MODEL, MODEL_LABELS, VIEW_MODES, Predictor
 
 
 BG, INK, ACCENT, MUTED = '#edf2ef', '#173228', '#17664b', '#51665d'
@@ -45,6 +45,9 @@ class DemoWindow:
         self.update_decoder_menu()
         self.decoder_menu.bind('<<ComboboxSelected>>', self.switch_decoder)
         self.decoder_menu.grid(row=1, column=1, sticky='e')
+        self.multiview = tk.BooleanVar(value=predictor.views == 'vertical')
+        ttk.Checkbutton(header, text='垂直三视图融合', variable=self.multiview,
+                        command=self.switch_views).grid(row=1, column=0, sticky='w', padx=(88, 0))
         content = tk.Frame(root, bg=BG)
         content.pack(padx=26, fill='both')
         input_card = tk.Frame(content, bg='white', padx=16, pady=14)
@@ -103,6 +106,7 @@ class DemoWindow:
             return
         self.reset_result()
         self.update_decoder_menu()
+        self.multiview.set(self.predictor.views == 'vertical')
         self.status.configure(text=f'已切换到 {label}，点击「开始识别」。')
 
     def update_decoder_menu(self):
@@ -119,6 +123,11 @@ class DemoWindow:
             return
         self.reset_result()
         self.status.configure(text=f'已切换到 {label}，点击「开始识别」。')
+
+    def switch_views(self):
+        self.predictor.views = 'vertical' if self.multiview.get() else 'single'
+        self.reset_result()
+        self.status.configure(text='已调整视觉视图，点击「开始识别」。')
 
     def clear(self):
         self.input = None
@@ -189,9 +198,10 @@ def main():
     model.add_argument('--model', choices=CHECKPOINTS, default=DEFAULT_MODEL)
     model.add_argument('--checkpoint', type=Path)
     parser.add_argument('--decoder', choices=DECODER_LABELS)
+    parser.add_argument('--views', choices=VIEW_MODES)
     parser.add_argument('--gui', action='store_true', help='带图启动窗口')
     args = parser.parse_args()
-    predictor = Predictor(args.checkpoint or CHECKPOINTS[args.model], args.decoder)
+    predictor = Predictor(args.checkpoint or CHECKPOINTS[args.model], args.decoder, args.views)
     if args.image and not args.gui:
         with Image.open(args.image) as image:
             text, _, elapsed = predictor.predict(image)

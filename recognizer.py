@@ -16,13 +16,23 @@ ROOT = Path(__file__).resolve().parent
 HEIGHT, WIDTH, STRIDE = 40, 176, 4
 CKPT = ROOT / 'weights' / 'signature.pt'
 GLYPH_INIT = ROOT / 'weights' / 'glyph-init.pt'
-DEFAULT_MODEL = 'glyph-transformer'
+DEFAULT_MODEL = 'visual-reinject'
+DEFAULT_VIEWS = 'vertical'
+VIEW_MODES = ('single', 'vertical')
 CHECKPOINTS = {'transformer': CKPT, 'transformer-robust': ROOT / 'weights' / 'transformer-robust.pt',
                'vit': ROOT / 'weights' / 'vit.pt', 'vit-dense': ROOT / 'weights' / 'vit-dense.pt',
-               'glyph-transformer': ROOT / 'weights' / 'glyph-transformer.pt'}
+               'glyph-transformer': ROOT / 'weights' / 'glyph-transformer.pt',
+               'visual-reinject': ROOT / 'weights' / 'visual-reinject.pt',
+               'visual-augmented': ROOT / 'weights' / 'visual-augmented.pt'}
 MODEL_LABELS = {'transformer': 'CNN + Transformer + CTC', 'local': 'CNN–MLP + CTC', 'vit': 'ViT + CTC',
                 'vit-dense': 'ViT（步幅 4） + CTC', 'transformer-robust': 'CNN + Transformer（困难样本） + CTC',
-                'glyph-transformer': '字形预训练 Transformer + CTC'}
+                'glyph-transformer': '字形预训练 Transformer + CTC',
+                'visual-pyramid': '多尺度笔画 Transformer + CTC',
+                'visual-reinject': '视觉重注入 Transformer + CTC',
+                'visual-supervised': '笔画监督 Transformer + CTC',
+                'visual-augmented': '弱笔迹增强 Transformer + CTC'}
+VISUAL_VARIANTS = ('visual-pyramid', 'visual-reinject', 'visual-supervised', 'visual-augmented')
+GLYPH_VARIANTS = ('glyph-transformer', *VISUAL_VARIANTS)
 
 
 def fit_ink(ink):
@@ -172,6 +182,53 @@ class GlyphTransformer(nn.Module):
         return self.output(self.encoder(self.tokens(image) + self.position))
 
 
+class StrokePyramidTransformer(GlyphTransformer):
+    """Fuse stroke features across CNN stages and optionally restore them late."""
+    base_variant = 'glyph-transformer'
+
+    def __init__(self, classes, reinject=False):
+        super().__init__(classes)
+        self.detail_norm = nn.LayerNorm((32 + 64) * 5)
+        self.detail_project = nn.Linear((32 + 64) * 5, 144, bias=False)
+        nn.init.zeros_(self.detail_project.weight)
+        self.reinject = reinject
+        if reinject:
+            self.visual_norm = nn.LayerNorm(144)
+            self.visual_project = nn.Linear(144, 144, bias=False)
+            self.reinjection_gate = nn.Linear(144, 144)
+            nn.init.zeros_(self.visual_project.weight)
+            nn.init.zeros_(self.reinjection_gate.weight)
+            nn.init.constant_(self.reinjection_gate.bias, -2.)
+
+    def tokens(self, image):
+        early = self.features[0](image)
+        middle = self.features[1](early)
+        deep = self.features[2](middle)
+        # Pool onto the same 5×44 grid, without interpolation across token boundaries.
+        shallow = nn.functional.avg_pool2d(early, (4, 2))
+        mid = nn.functional.avg_pool2d(middle, (2, 1))
+        detail = torch.cat((shallow, mid), dim=1).permute(0, 3, 1, 2).flatten(2)
+        base = self.project(deep.permute(0, 3, 1, 2).flatten(2))
+        return base + self.detail_project(self.detail_norm(detail))
+
+    def forward(self, image, return_visual=False):
+        visual = self.tokens(image)
+        positioned = visual + self.position
+        if not self.reinject:
+            context = self.encoder(positioned)
+        else:
+            # Reuse the same pre-context stroke evidence after each of the last two blocks.
+            local = self.visual_project(self.visual_norm(visual))
+            context = self.encoder.layers[0](positioned)
+            for layer in self.encoder.layers[1:]:
+                context = layer(context)
+                context = context + self.reinjection_gate(context).sigmoid() * local
+        logits = self.output(context)
+        if return_visual:
+            return logits, self.output(visual)
+        return logits
+
+
 def build_model(classes, variant):
     if variant == 'vit':
         return VisionTransformer(classes)
@@ -181,6 +238,8 @@ def build_model(classes, variant):
         return SignatureNet(classes)
     if variant == 'glyph-transformer':
         return GlyphTransformer(classes)
+    if variant in VISUAL_VARIANTS:
+        return StrokePyramidTransformer(classes, reinject=variant != 'visual-pyramid')
     return SignatureNet(classes, variant)
 
 
@@ -188,6 +247,18 @@ def decode(path, alphabet):
     # Merge neighboring repeats before removing blank, so A, blank, A stays AA.
     return ''.join(alphabet[value - 1] for index, value in enumerate(path)
                    if value and (index == 0 or value != path[index - 1]))
+
+
+def inference_logits(model, image, views='single'):
+    if views == 'single':
+        return model(image)
+    if views != 'vertical':
+        raise ValueError(f'Unknown inference views: {views}')
+    # Shift only vertically, so every view retains the same horizontal CTC grid.
+    up = nn.functional.pad(image[:, :, 1:], (0, 0, 0, 1))
+    down = nn.functional.pad(image[:, :, :-1], (0, 0, 1, 0))
+    logits = model(torch.cat((image, up, down)))
+    return logits.unflatten(0, (3, image.shape[0])).float().log_softmax(-1).mean(0)
 
 
 def edit_distance(source, target):
@@ -201,11 +272,12 @@ def edit_distance(source, target):
 
 
 class Predictor:
-    def __init__(self, checkpoint=CHECKPOINTS[DEFAULT_MODEL], decoder=None):
+    def __init__(self, checkpoint=CHECKPOINTS[DEFAULT_MODEL], decoder=None, views=None):
         torch.set_num_threads(2)
         state = torch.load(checkpoint, map_location='cpu', weights_only=True)
         self.alphabet = state['alphabet']
         self.variant = state['variant']
+        self.views = views or (DEFAULT_VIEWS if self.variant == DEFAULT_MODEL else 'single')
         self.model = build_model(len(self.alphabet), self.variant)
         self.model.load_state_dict(state['model'])
         self.model.eval()
@@ -215,7 +287,7 @@ class Predictor:
 
     @property
     def decoders(self):
-        if self.variant == 'glyph-transformer' and GLYPH_INIT.is_file():
+        if self.variant in GLYPH_VARIANTS and GLYPH_INIT.is_file():
             return ('greedy', 'beam', 'glyph', 'surname')
         return ('greedy', 'beam')
 
@@ -238,7 +310,7 @@ class Predictor:
         start = perf_counter()
         ink = preprocess(image)
         tensor = torch.from_numpy(ink).float()[None, None] / 255
-        logits = self.model(tensor)[0]
+        logits = inference_logits(self.model, tensor, self.views)[0]
         if self.decoder == 'greedy':
             text = decode(logits.argmax(dim=-1).tolist(), self.alphabet)
         elif self.decoder == 'surname':
