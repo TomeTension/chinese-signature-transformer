@@ -69,7 +69,8 @@ def render(source, processed, outputs, expected, stage, font_path):
     else:
         label(558, 486, '预处理：去背景阴影、裁切、等比缩放' if stage == 2 else '读取原始 JPEG 签名照片', 25, MUTED)
 
-    methods = {'beam': 'CTC 前缀束搜索', 'greedy': 'CTC 逐帧贪心', 'glyph': 'CTC 束搜索 + 字形复核'}
+    methods = {'beam': 'CTC 前缀束搜索', 'greedy': 'CTC 逐帧贪心', 'glyph': 'CTC 束搜索 + 字形复核',
+               'surname': 'CTC 束搜索 + 姓氏先验 + 字形复核'}
     method = methods[outputs[0][3]]
     if len(outputs) == 2 and outputs[1][3] != outputs[0][3]:
         method = f'左侧 {method}    /    右侧 {methods[outputs[1][3]]}'
@@ -122,8 +123,8 @@ if __name__ == '__main__':
     model.add_argument('--model', choices=CHECKPOINTS, default=DEFAULT_MODEL)
     model.add_argument('--checkpoint', type=Path)
     parser.add_argument('--compare', choices=CHECKPOINTS, help='同一张图再运行一个模型并并排显示结果')
-    parser.add_argument('--decoder', choices=('greedy', 'beam', 'glyph'))
-    parser.add_argument('--compare-decoder', choices=('greedy', 'beam', 'glyph'))
+    parser.add_argument('--decoder', choices=('greedy', 'beam', 'glyph', 'surname'))
+    parser.add_argument('--compare-decoder', choices=('greedy', 'beam', 'glyph', 'surname'))
     parser.add_argument('--font', type=Path, default=Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts/msyh.ttc')
     parser.add_argument('--poster', type=Path)
     args = parser.parse_args()

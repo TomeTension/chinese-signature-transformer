@@ -12,7 +12,7 @@ def log_add(first, second):
     return max(first, second) + log1p(exp(-abs(first - second)))
 
 
-def beam_decode(logits, alphabet, width=8, frame_top_k=8):
+def beam_candidates(logits, alphabet, width=8, frame_top_k=8):
     log_probs = logits.float().log_softmax(-1)
     scores, indices = log_probs.topk(min(frame_top_k, log_probs.shape[-1]), dim=-1)
     beam = {(): (0., LOG_ZERO)}
@@ -32,4 +32,9 @@ def beam_decode(logits, alphabet, width=8, frame_top_k=8):
                 else:
                     extended[1] = log_add(extended[1], total + prob)
         beam = dict(sorted(next_beam.items(), key=lambda item: log_add(*item[1]), reverse=True)[:width])
-    return ''.join(alphabet[char - 1] for char in next(iter(beam)))
+    return [(''.join(alphabet[char - 1] for char in prefix), log_add(*scores))
+            for prefix, scores in beam.items()]
+
+
+def beam_decode(logits, alphabet, width=8, frame_top_k=8):
+    return beam_candidates(logits, alphabet, width, frame_top_k)[0][0]

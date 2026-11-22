@@ -12,7 +12,8 @@ from recognizer import CHECKPOINTS, DEFAULT_MODEL, MODEL_LABELS, Predictor
 
 BG, INK, ACCENT, MUTED = '#edf2ef', '#173228', '#17664b', '#51665d'
 FONT = 'Microsoft YaHei UI'
-DECODER_LABELS = {'greedy': 'CTC 逐帧贪心', 'beam': 'CTC 前缀束搜索', 'glyph': '束搜索 + 字形复核'}
+DECODER_LABELS = {'greedy': 'CTC 逐帧贪心', 'beam': 'CTC 前缀束搜索', 'glyph': '束搜索 + 字形复核',
+                  'surname': '姓名模式 · 姓氏先验'}
 
 
 class DemoWindow:

@@ -9,13 +9,11 @@ import cv2
 import numpy as np
 
 from recognizer import HEIGHT, WIDTH, STRIDE, fit_ink
+from surname_prior import PROJECT_SINGLE
 
 
 SEED = 2026
-VOCAB = (
-    '王李张刘陈杨黄赵吴周徐孙马朱胡林郭何高罗郑梁谢宋唐许邓韩曹彭曾肖萧田董袁潘于蒋蔡'
-    '余杜叶程魏苏吕丁任卢姚沈钟姜崔谭陆汪范金石廖贾夏韦付方白邹孟熊秦邱江尹薛闫段雷侯'
-    '龙史陶黎贺顾毛郝龚邵万钱戴严莫孔向汤常武乔施冯冉聂洪邢易温文齐康颜纪蓝童俞章葛柏'
+VOCAB = PROJECT_SINGLE + (
     '阿欧阳司马上官诸葛令狐东方皇甫宇文慕容南宫诸葛司徒独孤公孙司空左丘闻人夏侯赫连端木'
     '王家国伟芳娜敏静丽强磊军洋勇艳杰娟涛明超秀霞平刚桂杰英华玉红玲建兰锋秀英俊杰欣怡'
     '宇轩浩然子涵子墨一诺梓涵晨曦煜宸雨桐梓萱语彤亦辰奕辰睿轩泽瑞沐瑶思源逸帆梦琪雨婷'

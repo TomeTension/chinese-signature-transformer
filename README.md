@@ -84,6 +84,17 @@ python evaluate_dual.py runs/glyph-transformer/best.pt --data data/glyph --glyph
 
 新增书写者划分和同口径的对照指标见 `experiments/glyph_dataset.json` 与 `experiments/glyph_revision.json`。
 
+### 姓名模式
+
+识别明确为中文姓名的图片时，在字形预训练模型的解码下拉框选择「姓名模式 · 姓氏先验」。CLI 也可指定 `--decoder surname`。该模式在 CTC 候选和单字复核两个阶段有限度地提高匹配单姓、复姓的候选分数。姓名表由项目词表、教育部公开语料姓氏统计和公安部《二〇二一年全国姓名报告》的复姓资料合并，当前模型字表内覆盖 122 个单姓、21 个复姓。模式在本地运行，字表内的表外姓氏仍可输出。
+
+```powershell
+python demo.py "path/to/signature.jpg" --decoder surname
+python evaluate_surnames.py --out runs/surname-eval/metrics.json
+```
+
+冻结权重，以另行合成的姓名验证集选取先验强度，再独立测试。原测试中的 922 条姓氏候选样本，姓氏位置错误从 77 条减至 62 条。1,000 条带明确姓氏标注的合成姓名中，姓氏位置错误从 105 条减至 84 条。对原始随机短串全量启用时，字符错误率从 12.29% 升至 12.50%。通用输入默认使用字形复核，姓名模式由操作者选择。完整指标见 `experiments/surname_prior.json`。
+
 ## 参考
 
 - C.-L. Liu et al. [CASIA Online and Offline Chinese Handwriting Databases](https://nlpr.ia.ac.cn/databases/download/ICDAR2011-CASIA%20databases.pdf), ICDAR 2011.
@@ -92,5 +103,7 @@ python evaluate_dual.py runs/glyph-transformer/best.pt --data data/glyph --glyph
 - A. Dosovitskiy et al. [An Image Is Worth 16x16 Words](https://arxiv.org/abs/2010.11929), ICLR 2021.
 - R. Baena, S. Kalleli, M. Aubry. [General Detection-based Text Line Recognition](https://proceedings.neurips.cc/paper_files/paper/2024/hash/4acb23d5d9b4bea566799afac0ee3125-Abstract-Conference.html), NeurIPS 2024.
 - M.-M. Yu et al. [An Approach for Handwritten Chinese Text Recognition Unifying Character Segmentation and Recognition](https://doi.org/10.1016/j.patcog.2024.110373), Pattern Recognition 2024.
+- 教育部 [2011 年中国语言生活状况报告](https://www.moe.gov.cn/jyb_xwfb/xw_fbh/moe_2606/s6193/s6492/s6494/201201/t20120109_136627.html) 的语料单姓统计。
+- 公安部户政管理研究中心 [二〇二一年全国姓名报告](https://gat.hunan.gov.cn/gat/jwgk/jwzx/gabyw/202201/t20220126_22471460.html) 的常见复姓资料。
 
 项目的 GNT 读取、数据合成、模型组合、训练流程、评估与交互界面为课程实现，网络算子与 CTC 损失采用 PyTorch。合成短串测试集用于衡量跨书写者的代理任务表现，任意实拍签名的识别准确率仍需使用独立的实拍签名集评估。

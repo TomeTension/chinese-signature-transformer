@@ -90,12 +90,16 @@ def local_evidence(ink, log_probs, text, char_ids, stride):
 
 
 @torch.inference_mode()
-def refine(ink, logits, text, alphabet, stride, classifier, weight=.75):
+def refinement_scores(ink, logits, text, alphabet, stride, classifier, weight=.75):
     char_ids = {char: index for index, char in enumerate(alphabet, 1)}
     patches, sequence_scores = local_evidence(ink, logits.log_softmax(-1).cpu().numpy(), text, char_ids, stride)
     if not patches:
-        return text
+        return None
     batch = torch.from_numpy(np.stack(patches))[:, None].float() / 255
     glyph_scores = classifier.glyph_logits(batch).log_softmax(-1).numpy()
-    combined = np.stack(sequence_scores) + weight * glyph_scores
-    return ''.join(alphabet[char] for char in combined.argmax(1))
+    return np.stack(sequence_scores) + weight * glyph_scores
+
+
+def refine(ink, logits, text, alphabet, stride, classifier, weight=.75):
+    scores = refinement_scores(ink, logits, text, alphabet, stride, classifier, weight)
+    return text if scores is None else ''.join(alphabet[char] for char in scores.argmax(1))

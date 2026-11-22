@@ -1,0 +1,495 @@
+{
+  "strength": 2.0,
+  "single_count": 122,
+  "compound_count": 21,
+  "validation": {
+    "0.0": {
+      "all": {
+        "count": 1000,
+        "exact": 0.731,
+        "cer": 0.11508341845420497,
+        "replace_or_delete": 92,
+        "replace": 82,
+        "delete": 11,
+        "insertion_only": 6,
+        "prefix_error": 98
+      },
+      "compound": {
+        "count": 150,
+        "exact": 0.6733333333333333,
+        "cer": 0.12014134275618374,
+        "replace_or_delete": 31,
+        "replace": 24,
+        "delete": 8,
+        "insertion_only": 1,
+        "prefix_error": 32
+      },
+      "extended_single": {
+        "count": 200,
+        "exact": 0.76,
+        "cer": 0.10460992907801418,
+        "replace_or_delete": 13,
+        "replace": 11,
+        "delete": 2,
+        "insertion_only": 1,
+        "prefix_error": 14
+      },
+      "reported_single": {
+        "count": 650,
+        "exact": 0.7353846153846154,
+        "cer": 0.11676812396236856,
+        "replace_or_delete": 48,
+        "replace": 47,
+        "delete": 1,
+        "insertion_only": 4,
+        "prefix_error": 52
+      }
+    },
+    "0.25": {
+      "all": {
+        "count": 1000,
+        "exact": 0.733,
+        "cer": 0.11440245148110317,
+        "replace_or_delete": 91,
+        "replace": 81,
+        "delete": 11,
+        "insertion_only": 6,
+        "prefix_error": 97
+      },
+      "compound": {
+        "count": 150,
+        "exact": 0.68,
+        "cer": 0.11837455830388692,
+        "replace_or_delete": 30,
+        "replace": 23,
+        "delete": 8,
+        "insertion_only": 1,
+        "prefix_error": 31
+      },
+      "extended_single": {
+        "count": 200,
+        "exact": 0.76,
+        "cer": 0.10460992907801418,
+        "replace_or_delete": 13,
+        "replace": 11,
+        "delete": 2,
+        "insertion_only": 1,
+        "prefix_error": 14
+      },
+      "reported_single": {
+        "count": 650,
+        "exact": 0.7369230769230769,
+        "cer": 0.11621472053126729,
+        "replace_or_delete": 48,
+        "replace": 47,
+        "delete": 1,
+        "insertion_only": 4,
+        "prefix_error": 52
+      }
+    },
+    "0.5": {
+      "all": {
+        "count": 1000,
+        "exact": 0.735,
+        "cer": 0.11338100102145046,
+        "replace_or_delete": 87,
+        "replace": 77,
+        "delete": 11,
+        "insertion_only": 6,
+        "prefix_error": 93
+      },
+      "compound": {
+        "count": 150,
+        "exact": 0.68,
+        "cer": 0.11837455830388692,
+        "replace_or_delete": 30,
+        "replace": 23,
+        "delete": 8,
+        "insertion_only": 1,
+        "prefix_error": 31
+      },
+      "extended_single": {
+        "count": 200,
+        "exact": 0.76,
+        "cer": 0.10460992907801418,
+        "replace_or_delete": 12,
+        "replace": 10,
+        "delete": 2,
+        "insertion_only": 1,
+        "prefix_error": 13
+      },
+      "reported_single": {
+        "count": 650,
+        "exact": 0.74,
+        "cer": 0.11455451023796348,
+        "replace_or_delete": 45,
+        "replace": 44,
+        "delete": 1,
+        "insertion_only": 4,
+        "prefix_error": 49
+      }
+    },
+    "0.75": {
+      "all": {
+        "count": 1000,
+        "exact": 0.738,
+        "cer": 0.11235955056179775,
+        "replace_or_delete": 84,
+        "replace": 75,
+        "delete": 10,
+        "insertion_only": 5,
+        "prefix_error": 89
+      },
+      "compound": {
+        "count": 150,
+        "exact": 0.6933333333333334,
+        "cer": 0.11484098939929328,
+        "replace_or_delete": 28,
+        "replace": 21,
+        "delete": 8,
+        "insertion_only": 1,
+        "prefix_error": 29
+      },
+      "extended_single": {
+        "count": 200,
+        "exact": 0.765,
+        "cer": 0.10283687943262411,
+        "replace_or_delete": 11,
+        "replace": 10,
+        "delete": 1,
+        "insertion_only": 1,
+        "prefix_error": 12
+      },
+      "reported_single": {
+        "count": 650,
+        "exact": 0.74,
+        "cer": 0.11455451023796348,
+        "replace_or_delete": 45,
+        "replace": 44,
+        "delete": 1,
+        "insertion_only": 3,
+        "prefix_error": 48
+      }
+    },
+    "1.0": {
+      "all": {
+        "count": 1000,
+        "exact": 0.74,
+        "cer": 0.11099761661559414,
+        "replace_or_delete": 80,
+        "replace": 71,
+        "delete": 10,
+        "insertion_only": 5,
+        "prefix_error": 85
+      },
+      "compound": {
+        "count": 150,
+        "exact": 0.7,
+        "cer": 0.11307420494699646,
+        "replace_or_delete": 27,
+        "replace": 20,
+        "delete": 8,
+        "insertion_only": 1,
+        "prefix_error": 28
+      },
+      "extended_single": {
+        "count": 200,
+        "exact": 0.765,
+        "cer": 0.10106382978723404,
+        "replace_or_delete": 10,
+        "replace": 9,
+        "delete": 1,
+        "insertion_only": 1,
+        "prefix_error": 11
+      },
+      "reported_single": {
+        "count": 650,
+        "exact": 0.7415384615384616,
+        "cer": 0.11344770337576093,
+        "replace_or_delete": 43,
+        "replace": 42,
+        "delete": 1,
+        "insertion_only": 3,
+        "prefix_error": 46
+      }
+    },
+    "1.25": {
+      "all": {
+        "count": 1000,
+        "exact": 0.741,
+        "cer": 0.10963568266939054,
+        "replace_or_delete": 76,
+        "replace": 68,
+        "delete": 9,
+        "insertion_only": 5,
+        "prefix_error": 81
+      },
+      "compound": {
+        "count": 150,
+        "exact": 0.7,
+        "cer": 0.11130742049469965,
+        "replace_or_delete": 26,
+        "replace": 20,
+        "delete": 7,
+        "insertion_only": 1,
+        "prefix_error": 27
+      },
+      "extended_single": {
+        "count": 200,
+        "exact": 0.765,
+        "cer": 0.0975177304964539,
+        "replace_or_delete": 8,
+        "replace": 7,
+        "delete": 1,
+        "insertion_only": 1,
+        "prefix_error": 9
+      },
+      "reported_single": {
+        "count": 650,
+        "exact": 0.7430769230769231,
+        "cer": 0.11289429994465966,
+        "replace_or_delete": 42,
+        "replace": 41,
+        "delete": 1,
+        "insertion_only": 3,
+        "prefix_error": 45
+      }
+    },
+    "1.5": {
+      "all": {
+        "count": 1000,
+        "exact": 0.742,
+        "cer": 0.10929519918283963,
+        "replace_or_delete": 76,
+        "replace": 68,
+        "delete": 9,
+        "insertion_only": 4,
+        "prefix_error": 80
+      },
+      "compound": {
+        "count": 150,
+        "exact": 0.7,
+        "cer": 0.11130742049469965,
+        "replace_or_delete": 26,
+        "replace": 20,
+        "delete": 7,
+        "insertion_only": 1,
+        "prefix_error": 27
+      },
+      "extended_single": {
+        "count": 200,
+        "exact": 0.765,
+        "cer": 0.0975177304964539,
+        "replace_or_delete": 8,
+        "replace": 7,
+        "delete": 1,
+        "insertion_only": 1,
+        "prefix_error": 9
+      },
+      "reported_single": {
+        "count": 650,
+        "exact": 0.7446153846153846,
+        "cer": 0.11234089651355839,
+        "replace_or_delete": 42,
+        "replace": 41,
+        "delete": 1,
+        "insertion_only": 2,
+        "prefix_error": 44
+      }
+    },
+    "2.0": {
+      "all": {
+        "count": 1000,
+        "exact": 0.745,
+        "cer": 0.10793326523663602,
+        "replace_or_delete": 73,
+        "replace": 65,
+        "delete": 9,
+        "insertion_only": 4,
+        "prefix_error": 77
+      },
+      "compound": {
+        "count": 150,
+        "exact": 0.7,
+        "cer": 0.11130742049469965,
+        "replace_or_delete": 26,
+        "replace": 20,
+        "delete": 7,
+        "insertion_only": 1,
+        "prefix_error": 27
+      },
+      "extended_single": {
+        "count": 200,
+        "exact": 0.765,
+        "cer": 0.0975177304964539,
+        "replace_or_delete": 8,
+        "replace": 7,
+        "delete": 1,
+        "insertion_only": 1,
+        "prefix_error": 9
+      },
+      "reported_single": {
+        "count": 650,
+        "exact": 0.7492307692307693,
+        "cer": 0.11012728278915329,
+        "replace_or_delete": 39,
+        "replace": 38,
+        "delete": 1,
+        "insertion_only": 2,
+        "prefix_error": 41
+      }
+    }
+  },
+  "fixed_test": {
+    "default": {
+      "all": {
+        "count": 3000,
+        "exact": 0.7353333333333333,
+        "cer": 0.12290094913604284,
+        "replace_or_delete": 214,
+        "replace": 194,
+        "delete": 20,
+        "insertion_only": 24,
+        "prefix_error": 238
+      },
+      "legacy_surname": {
+        "count": 922,
+        "exact": 0.7277657266811279,
+        "cer": 0.12121212121212122,
+        "replace_or_delete": 72,
+        "replace": 63,
+        "delete": 9,
+        "insertion_only": 5,
+        "prefix_error": 77
+      },
+      "other_prefix": {
+        "count": 2078,
+        "exact": 0.7386910490856593,
+        "cer": 0.12364273204903678,
+        "replace_or_delete": 142,
+        "replace": 131,
+        "delete": 11,
+        "insertion_only": 19,
+        "prefix_error": 161
+      }
+    },
+    "surname": {
+      "all": {
+        "count": 3000,
+        "exact": 0.7303333333333333,
+        "cer": 0.12496957897298613,
+        "replace_or_delete": 228,
+        "replace": 205,
+        "delete": 23,
+        "insertion_only": 28,
+        "prefix_error": 256
+      },
+      "legacy_surname": {
+        "count": 922,
+        "exact": 0.7386117136659436,
+        "cer": 0.11642743221690591,
+        "replace_or_delete": 61,
+        "replace": 54,
+        "delete": 7,
+        "insertion_only": 1,
+        "prefix_error": 62
+      },
+      "other_prefix": {
+        "count": 2078,
+        "exact": 0.726660250240616,
+        "cer": 0.1287215411558669,
+        "replace_or_delete": 167,
+        "replace": 151,
+        "delete": 16,
+        "insertion_only": 27,
+        "prefix_error": 194
+      }
+    }
+  },
+  "name_test": {
+    "default": {
+      "all": {
+        "count": 1000,
+        "exact": 0.702,
+        "cer": 0.12830957230142567,
+        "replace_or_delete": 96,
+        "replace": 74,
+        "delete": 26,
+        "insertion_only": 9,
+        "prefix_error": 105
+      },
+      "compound": {
+        "count": 150,
+        "exact": 0.6466666666666666,
+        "cer": 0.11971830985915492,
+        "replace_or_delete": 29,
+        "replace": 21,
+        "delete": 12,
+        "insertion_only": 2,
+        "prefix_error": 31
+      },
+      "extended_single": {
+        "count": 200,
+        "exact": 0.7,
+        "cer": 0.13403880070546736,
+        "replace_or_delete": 14,
+        "replace": 11,
+        "delete": 3,
+        "insertion_only": 1,
+        "prefix_error": 15
+      },
+      "reported_single": {
+        "count": 650,
+        "exact": 0.7153846153846154,
+        "cer": 0.12921038100496962,
+        "replace_or_delete": 53,
+        "replace": 42,
+        "delete": 11,
+        "insertion_only": 6,
+        "prefix_error": 59
+      }
+    },
+    "surname": {
+      "all": {
+        "count": 1000,
+        "exact": 0.712,
+        "cer": 0.12287847929395791,
+        "replace_or_delete": 80,
+        "replace": 63,
+        "delete": 21,
+        "insertion_only": 4,
+        "prefix_error": 84
+      },
+      "compound": {
+        "count": 150,
+        "exact": 0.66,
+        "cer": 0.11443661971830986,
+        "replace_or_delete": 26,
+        "replace": 19,
+        "delete": 11,
+        "insertion_only": 1,
+        "prefix_error": 27
+      },
+      "extended_single": {
+        "count": 200,
+        "exact": 0.715,
+        "cer": 0.12874779541446207,
+        "replace_or_delete": 10,
+        "replace": 8,
+        "delete": 2,
+        "insertion_only": 0,
+        "prefix_error": 10
+      },
+      "reported_single": {
+        "count": 650,
+        "exact": 0.7230769230769231,
+        "cer": 0.1236885698509111,
+        "replace_or_delete": 44,
+        "replace": 36,
+        "delete": 8,
+        "insertion_only": 3,
+        "prefix_error": 47
+      }
+    }
+  }
+}

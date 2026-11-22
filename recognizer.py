@@ -8,8 +8,9 @@ from PIL import Image, ImageOps
 import torch
 from torch import nn
 
-from ctc import beam_decode
-from glyph_refine import refine
+from ctc import beam_candidates, beam_decode
+from glyph_refine import refine, refinement_scores
+from surname_prior import SURNAME_STRENGTH, SurnamePrior
 
 ROOT = Path(__file__).resolve().parent
 HEIGHT, WIDTH, STRIDE = 40, 176, 4
@@ -209,24 +210,27 @@ class Predictor:
         self.model.load_state_dict(state['model'])
         self.model.eval()
         self.glyph_classifier = None
+        self.surname_prior = None
         self.set_decoder(decoder or ('glyph' if 'glyph' in self.decoders else 'beam'))
 
     @property
     def decoders(self):
         if self.variant == 'glyph-transformer' and GLYPH_INIT.is_file():
-            return ('greedy', 'beam', 'glyph')
+            return ('greedy', 'beam', 'glyph', 'surname')
         return ('greedy', 'beam')
 
     def set_decoder(self, decoder):
         if decoder not in self.decoders:
             raise ValueError(f'{decoder} is unavailable for this model or its glyph weights are missing.')
-        if decoder == 'glyph' and self.glyph_classifier is None:
+        if decoder in ('glyph', 'surname') and self.glyph_classifier is None:
             state = torch.load(GLYPH_INIT, map_location='cpu', weights_only=True)
             if (state['variant'], state['alphabet']) != ('glyph-transformer', self.alphabet):
                 raise ValueError('Glyph classifier and signature model differ.')
             classifier = build_model(len(self.alphabet), state['variant'])
             classifier.load_state_dict(state['model'])
             self.glyph_classifier = classifier.eval()
+        if decoder == 'surname' and self.surname_prior is None:
+            self.surname_prior = SurnamePrior(self.alphabet)
         self.decoder = decoder
 
     @torch.inference_mode()
@@ -237,6 +241,13 @@ class Predictor:
         logits = self.model(tensor)[0]
         if self.decoder == 'greedy':
             text = decode(logits.argmax(dim=-1).tolist(), self.alphabet)
+        elif self.decoder == 'surname':
+            candidates = beam_candidates(logits, self.alphabet)
+            text = self.surname_prior.rerank(candidates, SURNAME_STRENGTH)
+            scores = refinement_scores(ink, logits, text, self.alphabet, self.model.time_stride, self.glyph_classifier)
+            if scores is not None:
+                initial = self.surname_prior.rescore_glyphs(scores, SURNAME_STRENGTH)
+                text = ''.join(self.alphabet[char] for char in initial)
         else:
             text = beam_decode(logits, self.alphabet)
             if self.decoder == 'glyph':
